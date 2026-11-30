@@ -129,11 +129,41 @@ function seenComing(a, now) {
 export function compileView(obj, o = {}) {
   const r = A.renderer, rt = o.target ?? A.target?.(), cam = o.camera ?? A.cam?.();
   if (!r || !rt || !cam || !r.compileAsync) return Promise.resolve();
+  // (three makes a material's program once a compile, for the first thing it finds with it: a material on things of
+  // other kinds as well - a single tree and a wood of them drawn as one (instanced), say - had their programs made only
+  // as they were first drawn, the page waiting on the card's compiler. Each further kind in a compile of its own)
+  const kinds = new Map(), more = [];
+  obj.traverse((m) => {
+    if (!(m.isMesh || m.isPoints || m.isLine || m.isSprite)) return;
+    const k = kindOf(m);
+    for (const mat of [].concat(m.material ?? [])) {
+      const ks = kinds.get(mat);
+      if (!ks) kinds.set(mat, new Set([k]));
+      else if (!ks.has(k)) { ks.add(k); more.push(m); }
+    }
+  });
   const prev = r.getRenderTarget();
   r.setRenderTarget(rt);
-  let p;
-  try { p = r.compileAsync(obj, cam, o.scene ?? A.scene); } catch (e) { p = Promise.resolve(); console.warn('compile', e); } finally { r.setRenderTarget(prev); }
-  return p.catch(() => {});
+  const ps = [];
+  try {
+    ps.push(r.compileAsync(obj, cam, o.scene ?? A.scene));
+    for (const m of more) ps.push(r.compileAsync(m, cam, o.scene ?? A.scene));
+  } catch (e) { console.warn('compile', e); } finally { r.setRenderTarget(prev); }
+  return Promise.all(ps.map((p) => p.catch(() => {})));
+}
+
+// (what of a thing, besides its material, three makes a program for: drawn as one or as many (instanced, with or
+// without colours of their own), skinned, batched, its morphs and the attributes it has - the last kept per geometry)
+const ATTRS = new WeakMap();
+function kindOf(o) {
+  const g = o.geometry;
+  let at = g ? ATTRS.get(g) : '';
+  if (g && at === undefined) {
+    at = Object.keys(g.morphAttributes ?? {}).join(',') + '|' + Object.entries(g.attributes).map(([n, a]) => n + a.itemSize).sort().join(',');
+    ATTRS.set(g, at);
+  }
+  return (o.isInstancedMesh ? 'i' + (o.instanceColor ? 'c' : '') + (o.morphTexture ? 'm' : '') : '') + (o.isSkinnedMesh ? 's' : '')
+    + (o.isBatchedMesh ? 'b' : '') + '|' + at;
 }
 
 // (a stand-in of three corners for a mesh: the same attributes, the same material, the same kind of object - what a
@@ -146,6 +176,7 @@ function standIn(o, material) {
     g.setAttribute(n, new THREE.BufferAttribute(a, at.itemSize));
   }
   const c = o.isInstancedMesh ? new THREE.InstancedMesh(g, material, 1) : new THREE.Mesh(g, material);
+  if (o.isInstancedMesh && o.instanceColor) c.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(3), 3);
   c.frustumCulled = false; c.matrixAutoUpdate = false;
   return c;
 }
@@ -155,23 +186,26 @@ function standIn(o, material) {
 export function compileShadow(obj) {
   const r = A.renderer, S = A.shadow?.();
   if (!r || !S?.depthOf || !r.compileAsync) return Promise.resolve();
-  const stand = new THREE.Scene();
+  const stands = [];
   obj.traverse((o) => {
     if (!o.isMesh || !o.geometry) return;
     const dm = S.depthOf(o);
     if (!dm) return;
-    const k = dm.uuid + (o.isInstancedMesh ? 'i' : '') + (o.isSkinnedMesh ? 's' : '');
+    const k = dm.uuid + kindOf(o);
     if (A.shadowMade.has(k)) return;
     A.shadowMade.add(k);
-    stand.add(standIn(o, dm));
+    stands.push(standIn(o, dm));
   });
-  if (!stand.children.length) return Promise.resolve();
+  if (!stands.length) return Promise.resolve();
   const prev = r.getRenderTarget();
   r.setRenderTarget(S.rt);
   depthMode(r, false);
-  let p;
-  try { p = r.compileAsync(stand, S.cam, stand); } catch (e) { p = Promise.resolve(); console.warn('compile', e); } finally { depthMode(r, true); r.setRenderTarget(prev); }
-  return p.catch(() => {}).then(() => stand.traverse((m) => m.geometry?.dispose?.()));
+  // (each stand-in in a compile of its own: a depth material is shared - the plain one by every solid thing - and three
+  // makes a material's program once a compile, for the first thing it finds with it; the rest, a wood's trees drawn as
+  // one among them, had theirs made as they first threw a shadow, the page waiting on the card's compiler)
+  const ps = [];
+  try { for (const c of stands) ps.push(r.compileAsync(c, S.cam, c)); } catch (e) { console.warn('compile', e); } finally { depthMode(r, true); r.setRenderTarget(prev); }
+  return Promise.all(ps.map((p) => p.catch(() => {}))).then(() => stands.forEach((c) => c.geometry?.dispose?.()));
 }
 
 // ---- the pictures: each sent to the card once, a few a frame

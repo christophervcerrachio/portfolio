@@ -1,15 +1,18 @@
 // The walker's footsteps: one step each stride, from short recordings made in ComfyUI (Stable Audio 3.0 Medium: a walk
 // over each ground, cut into single steps by dev/sound/cut_steps.py), chosen by what is underfoot: the meadow's grass,
-// a field's stubble and soil, the forest floor's twigs and needles, the dirt of a path or track, a town's cobbles, bare
-// rock, the pebbles of a shore, shallow water, the planks of a bridge. Never the same step twice running; each a little
-// different in pitch and loudness; softer crouching, a shuffle lying down, louder running; a heavier one on landing
-// from a jump.
+// a field's stubble and soil, the forest floor's twigs and needles, the dirt of a path or track, a town's cobbles, the
+// hard dry clay of Moscow's unpaved streets (dev\sound\clay184), bare rock, the pebbles of a shore, shallow water, the
+// planks of a bridge, a puddle in the rain - on a town's setts the heel striking stone through the water, on the earth
+// of a way or a yard sinking into it (walk.js underfoot: where the land lays one; each a splash of its own ground,
+// recorded as the rest: dev\sound\puddle184). Never the same step
+// twice running; each a little different in pitch and loudness; softer crouching, a shuffle lying down, louder
+// running; a heavier one on landing from a jump.
 //
 // makeFootsteps(ctx, out, base) -> { step(surface, how), land(surface) } once the browser allows sound (walk.js).
 
-export const SURFACES = ['grass', 'field', 'forest', 'dirt', 'cobble', 'rock', 'shore', 'water', 'wood'];
+export const SURFACES = ['grass', 'field', 'forest', 'dirt', 'cobble', 'rock', 'shore', 'water', 'wood', 'puddle-cobble', 'puddle-dirt', 'clay'];
 // (where a surface has no recordings of its own, the nearest that has)
-const STAND_IN = { field: 'grass', cobble: 'rock', shore: 'dirt', rock: 'dirt', forest: 'grass', wood: 'dirt', water: 'shore', dirt: 'grass' };
+const STAND_IN = { field: 'grass', cobble: 'rock', shore: 'dirt', rock: 'dirt', forest: 'grass', wood: 'dirt', water: 'shore', dirt: 'grass', 'puddle-cobble': 'puddle-dirt', 'puddle-dirt': 'water', clay: 'dirt' };
 
 export function makeFootsteps(ctx, out, base = '') {
   const sets = {};

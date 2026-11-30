@@ -79,6 +79,7 @@ const CELL = 200;               // (each tile's relief in cells of 200 m, each d
 // within CUT of the camera in a drawn cell)
 let SHOW = 320;
 const PROUD = 0.08, SILL = 0.15, CORN = 0.35, COURSE = 0.08;
+const SNUG = 0.75;              // (px: an arch's inner curve inside the arch its window map cuts - arched())
 // (each window a hole through the wall near the camera, REC deep, its sides plaster and its glass at the back, the
 // rooms seen through it - the wall's own material leaves the hole open within CUT m: interiors.js `cut`)
 export const REC = 0.25;
@@ -466,6 +467,14 @@ export function buildFacadeRelief(U, { base = '', cities = ['spb', 'moscow'], ma
         const L_ = cr[0] * n[0] + cr[1] * n[1] + cr[2] * n[2] >= 0 ? [[a, ua], [b, ub], [c, uc], [a, ua], [c, uc], [d, ud]] : [[a, ua], [c, uc], [b, ub], [a, ua], [d, ud], [c, uc]];
         for (const [v, uv] of L_) { A.p.push(v[0], v[1], v[2]); A.n.push(n[0], n[1], n[2]); if (raw) A.u.push(uv[0], uv[1]); else A.u.push(uv[0] / 1024, uv[1] / H); if (winC) A.c.push(winC[0], winC[1], winC[2]); if (colK) A.k.push(colK[0], colK[1], colK[2]); }
       };
+      // (a quad whose corners each have their own normal: a curved face's light smooth across its pieces - an arch's)
+      const quadN = (a, b, c, d, ua, ub, uc, ud, na, nb, nc, nd) => {
+        const e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        const cr = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+        const n = [na[0] + nb[0] + nc[0] + nd[0], na[1] + nb[1] + nc[1] + nd[1], na[2] + nb[2] + nc[2] + nd[2]];
+        const L_ = cr[0] * n[0] + cr[1] * n[1] + cr[2] * n[2] >= 0 ? [[a, ua, na], [b, ub, nb], [c, uc, nc], [a, ua, na], [c, uc, nc], [d, ud, nd]] : [[a, ua, na], [c, uc, nc], [b, ub, nb], [a, ua, na], [d, ud, nd], [c, uc, nc]];
+        for (const [v, uv, m] of L_) { A.p.push(v[0], v[1], v[2]); A.n.push(m[0], m[1], m[2]); if (raw) A.u.push(uv[0], uv[1]); else A.u.push(uv[0] / 1024, uv[1] / H); if (winC) A.c.push(winC[0], winC[1], winC[2]); if (colK) A.k.push(colK[0], colK[1], colK[2]); }
+      };
       let winC = null;              // (the glass's window centre, for its room: interiors.js)
       let colK = null;              // (a moulding's paint, its vertex colour)
       const AW0 = A, AMo = get(fname + '#mould', ck_);
@@ -678,16 +687,64 @@ export function buildFacadeRelief(U, { base = '', cities = ['spb', 'moscow'], ma
           const shop = kind === 'S';
           // An arched opening (windows/bays.json: a row's fourth number, the door's doorArch - the arch's rise as a
           // share of half the opening's width): its jambs' surrounds up to where the arch springs, its archivolt
-          // standing proud of the wall in segments, and the hole's sides and head back D m to the glass or the door -
-          // each face cut from the picture where it stands, the hole's from the plaster beyond the surround. (Every
-          // opening had been a rectangle: under an arch the wall between it and the rectangle's corners was cut away
-          // with the hole, and the hole's flat head stood across the arch like a plank.)
+          // standing proud of the wall round the arch, and the hole's sides and head back D m to the glass or the door.
+          // (Every opening had been a rectangle: under an arch the wall between it and the rectangle's corners was cut
+          // away with the hole, and the hole's flat head stood across the arch like a plank.) The archivolt and the
+          // opening's own plaster - its sides and the soffit under the arch - in the surround's paint, as the jambs have
+          // it and a square window's opening has it; laid round the curve in pieces of some seven and a half degrees, its
+          // outer edge and its soffit lit smooth across them; the archivolt's outer edge carried on up from each jamb's
+          // outer corner. (29 Nov 2026: every arched window near had read rough - its archivolt the picture's, smudged
+          // round a curve the picture's own does not quite follow, beside jambs in the stucco; a segmental arch's outer
+          // edge springing higher and further in than its jambs, a notch at every springing; a half circle in twelve
+          // straight pieces; and inside, strips of the picture, a few pixels of brick or shadow drawn through the depth.)
           const arched = (x0, x1, y0p, y1p, vBot, af, mpx, e, ew, D, rev = null) => {
-            // (an even count of segments: the crown is a corner, where the head's left half meets its right)
-            const NA = 2 * Math.max(3, Math.round(6 * Math.min(1, af))), Ar = archOf(x0, x1, y0p, af, NA);
+            // (an even count of pieces, by the arch's sweep: the crown is a corner, where the head's left half meets its
+            // right)
+            const ha = (x1 - x0) / 2, hr = Math.min(1, af) * ha, ph = Math.asin(Math.min(1, ha / ((ha * ha + hr * hr) / (2 * hr))));
+            const NA = 2 * Math.min(16, Math.max(4, Math.round(ph / (Math.PI / 24)))), Ar = archOf(x0, x1, y0p, af, NA);
             const a0 = S(x0), a1 = S(x1), am = mpx * fb.mx * sc, vs = Z(Ar.ys);
             box(a0 - am, a0, vBot, vs, PROUD, [x0 - mpx, Ar.ys, x0, y1p], 'fl');
             box(a1, a1 + am, vBot, vs, PROUD, [x1, Ar.ys, x1 + mpx, y1p], 'fr');
+            const W = (x, y, o) => V(S(x), Z(y), o);
+            // (the arch's inner curve, and its outer one a surround's breadth out from it - from each jamb's outer corner)
+            // (the inner curve SNUG px inside the arch the wall's window map cuts, more than a pixel's corner reaches past
+            // it - make_window_maps.py: a pixel is in when its middle is; on the curve itself, the wall's square pixels
+            // left standing inside it, and the glass's own edge behind, had shown as a row of dark teeth round every
+            // arched head, 29 Nov 2026. None at the springings, where the hole's sides stand on the pixels' edges)
+            const inn = Ar.pts.map((q, i) => { const k = i === 0 || i === NA ? 0 : SNUG; return [q[0] - q[2] * k, q[1] - q[3] * k]; });
+            const outr = Ar.pts.map((q) => [q[0] + q[2] * mpx, q[1] + q[3] * mpx]);
+            outr[0] = [x0 - mpx, Ar.ys]; outr[NA] = [x1 + mpx, Ar.ys];
+            // (the way out from the arch at each point, in the world: the outer edge's - square to the jamb's side at
+            // either end - and the arch's own)
+            const wn = (q) => [tx * q[2], -q[3], tz * q[2]];
+            const outN = (i) => i === 0 ? back : i === NA ? along : wn(Ar.pts[i]);
+            const inN = (i) => { const m = wn(Ar.pts[i]); return [-m[0], -m[1], -m[2]]; };
+            // (each curve's length from the left springing, m)
+            const lenOf = (cv) => { const L = [0]; for (let i = 0; i < NA; i++) { const p = W(...cv[i], 0), q = W(...cv[i + 1], 0); L.push(L[i] + Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2])); } return L; };
+            const Li = lenOf(inn), Lo = lenOf(outr);
+            const col = A === AW0 ? paintAt(fname, H, [x0 - mpx, Ar.ys, x0, y1p]) : null;
+            if (col) {
+              // (in the surround's stucco and paint, by its own metres - as box and MQ lay it, so the jambs' faces run
+              // on into the arch's; the soffit's read up from either springing, as the sides' are, meeting at the crown)
+              const T = MOULD_TILE, A1 = A, r1 = raw; A = AMo; raw = true; colK = col;
+              MQ(V(a0, vBot, PROUD), V(a0, vBot, -D), V(a0, vs, -D), V(a0, vs, PROUD), along, col);
+              MQ(V(a1, vBot, -D), V(a1, vBot, PROUD), V(a1, vs, PROUD), V(a1, vs, -D), back, col);
+              A = AMo; raw = true; colK = col;
+              const fu = (q) => { const w = W(q[0], q[1], 0); return [((w[0] - ax) * tx + (w[2] - az) * tz) / T, w[1] / T]; };
+              const up_ = (i) => (vs + Math.min(Li[i], Li[NA] - Li[i])) / T, upO = (i) => (vs + Math.min(Lo[i], Lo[NA] - Lo[i])) / T;
+              for (let i = 0; i < NA; i++) {
+                const ia = inn[i], ib = inn[i + 1], oa = outr[i], ob = outr[i + 1];
+                quad(W(...ia, PROUD), W(...ib, PROUD), W(...ob, PROUD), W(...oa, PROUD), fu(ia), fu(ib), fu(ob), fu(oa), out);                    // (the archivolt's face)
+                quadN(W(...oa, 0), W(...oa, PROUD), W(...ob, PROUD), W(...ob, 0), [0, upO(i)], [PROUD / T, upO(i)], [PROUD / T, upO(i + 1)], [0, upO(i + 1)],
+                  outN(i), outN(i), outN(i + 1), outN(i + 1));                                                                                      // (its outer edge)
+                quadN(W(...ia, PROUD), W(...ib, PROUD), W(...ib, -D), W(...ia, -D), [PROUD / T, up_(i)], [PROUD / T, up_(i + 1)], [-D / T, up_(i + 1)], [-D / T, up_(i)],
+                  inN(i), inN(i + 1), inN(i + 1), inN(i));                                                                                          // (the hole's head)
+              }
+              A = A1; raw = r1; colK = null;
+              return;
+            }
+            // (a surround the paint of which cannot be read: each face cut from the picture where it stands, the hole's
+            // from the plaster beyond the surround)
             // (the hole's sides and head from the surround's front back to the glass, not from the wall's face: the wall's
             // cut is its window map's, a staircase of texels round an arch, and between that and the smooth arch the
             // light behind had shown in dots along every arched head - seen live, 12 Nov 2026)
@@ -700,7 +757,6 @@ export function buildFacadeRelief(U, { base = '', cities = ['spb', 'moscow'], ma
             quad(V(a0, vBot, PROUD), V(a0, vBot, -D), V(a0, vs, -D), V(a0, vs, PROUD), [lf, y1p], [lb, y1p], [lb, Ar.ys], [lf, Ar.ys], along);
             quad(V(a1, vBot, -D), V(a1, vBot, PROUD), V(a1, vs, PROUD), V(a1, vs, -D), [rb, y1p], [rf, y1p], [rf, Ar.ys], [rb, Ar.ys], back);
             A = AW;
-            const W = (x, y, o) => V(S(x), Z(y), o);
             // (the head's underside in the jambs' own strip of the picture, carried on from where each jamb stops: up the
             // arch from either springing, the strip read on down from the springing's row, so the reveal is one plain
             // surface from sill to crown. It had been the picture's strip just outside the arch, following it round - on
@@ -710,14 +766,11 @@ export function buildFacadeRelief(U, { base = '', cities = ['spb', 'moscow'], ma
             for (let i = 0; i < NA; i++) arc.push(arc[i] + Math.hypot(Ar.pts[i + 1][0] - Ar.pts[i][0], Ar.pts[i + 1][1] - Ar.pts[i][1]));
             const half = arc[NA] / 2, vAt = (i) => Math.min(y1p, Ar.ys + Math.min(arc[i], 2 * half - arc[i]));
             for (let i = 0; i < NA; i++) {
-              const [ax_, ay_, anx, any] = Ar.pts[i], [bx_, by_, bnx, bny] = Ar.pts[i + 1];
-              const mxn = (anx + bnx) / 2, myn = (any + bny) / 2, ml = Math.hypot(mxn, myn) || 1;
-              const nr = [tx * mxn / ml, -myn / ml, tz * mxn / ml];           // (out from the arch, in the wall's plane)
-              const qa = [ax_ + anx * mpx, ay_ + any * mpx], qb = [bx_ + bnx * mpx, by_ + bny * mpx];
-              quad(W(ax_, ay_, PROUD), W(bx_, by_, PROUD), W(qb[0], qb[1], PROUD), W(qa[0], qa[1], PROUD), [ax_, ay_], [bx_, by_], qb, qa, out);       // (the archivolt's face)
-              quad(W(qa[0], qa[1], 0), W(qa[0], qa[1], PROUD), W(qb[0], qb[1], PROUD), W(qb[0], qb[1], 0), qa, qa, qb, qb, nr);                        // (its outer edge)
+              const ia = inn[i], ib = inn[i + 1], qa = outr[i], qb = outr[i + 1];
+              quad(W(...ia, PROUD), W(...ib, PROUD), W(...qb, PROUD), W(...qa, PROUD), ia, ib, qb, qa, out);                                       // (the archivolt's face)
+              quadN(W(...qa, 0), W(...qa, PROUD), W(...qb, PROUD), W(...qb, 0), qa, qa, qb, qb, outN(i), outN(i), outN(i + 1), outN(i + 1));  // (its outer edge)
               const left = i < NA / 2, uf = left ? lf : rf, ub = left ? lb : rb, va = vAt(i), vb = vAt(i + 1);
-              A = AR; quad(W(ax_, ay_, PROUD), W(bx_, by_, PROUD), W(bx_, by_, -D), W(ax_, ay_, -D), [uf, va], [uf, vb], [ub, vb], [ub, va], [-nr[0], -nr[1], -nr[2]]); A = AW;   // (the hole's head)
+              A = AR; quadN(W(...ia, PROUD), W(...ib, PROUD), W(...ib, -D), W(...ia, -D), [uf, va], [uf, vb], [ub, vb], [ub, va], inN(i), inN(i + 1), inN(i + 1), inN(i)); A = AW;   // (the hole's head)
             }
           };
           if (!shop) for (const [ry0, ry1, cs, af = 0] of fb.rows) {

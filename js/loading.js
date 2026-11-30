@@ -3,7 +3,8 @@
 // and woods, Moscow's and Petersburg's towers and domes, the birches, a wooden church, the estate's gate - each drawn
 // in Blender from the walk's own models (dev/load: silhouettes_blender.py, frieze_compose.py). The land is there from
 // the first moment; the rest rises out of the ground as the files come in, the far things first; when the first view
-// is in, the picture fades and the walk is under it, its own things still rising into place (world/arrive.js).
+// is in, the picture finishes - the bar runs to its end, the rest rises - and fades, and the walk is under it, its own
+// things still rising into place (world/arrive.js).
 // In an older machine's look (hardware.js STYLES) the picture is drawn at that machine's lines and colours.
 //
 // Everything that moves here moves by the browser's compositor (a transform, an opacity), so it keeps moving while
@@ -12,6 +13,7 @@
 // index.html starts it as the page opens (so it is there before the walk's code has even come in); walk.js then tells
 // it how far the load has come:
 //   startLoading(el, { style, still, idle, base }) -> { stage(label), say(text), progress(p), done(), remove() }
+//     done() returns how long the picture takes to finish and fade (ms): the walk keeps still until it has gone.
 //     style: 'full' or an older machine's name; still: none (?still - tests); idle: the browser cannot draw the walk -
 //     the picture stays, everything risen, with no words. A second call returns the same picture (its style updated).
 //   makeLoading(el, opts): a picture of its own, the same in every way - a place chosen in the book is travelled to
@@ -28,6 +30,9 @@ const STEPS = [
 const STEP = new Map(STEPS);
 // (each look's pictures: its lines for the whole screen - hardware.js STYLES)
 const RES = { full: 'full', xbox360: 'full', gamecube: '480', dreamcast: '480', n64: '240', ps1: '240', gba: '160' };
+// (the picture's end, done(): how long each thing still down takes to rise in the last run - or to come in where it
+// stands, with less motion asked for - how long the whole picture stands once all is up, how long it takes to fade, ms)
+const RISE = 900, SHOW_IN = 450, HOLD = 250, FADE = 1000;
 
 let C = null;
 
@@ -46,7 +51,7 @@ function make(el, { style = 'full', still = false, idle = false, base = '' }) {
   const dir = base + 'assets/load/';
   const reduce = (() => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } })();
   const words = el.querySelector('.walk-load-words'), bar = el.querySelector('.walk-load-bar i');
-  let frieze = null, atlasIn = false, gone = false, doneAt = 0, lastRise = 0, timer = 0;
+  let frieze = null, atlasIn = false, gone = false, doneAt = 0, goneAt = 0, lastRise = 0, timer = 0;
   // (before the walk's first word - its code still coming in - the picture creeps toward the models' stage, so the
   // first things rise while the page is still only reading files)
   let reached = 0, next = STEP.get('scene load: models'), since = performance.now(), shown = 0;
@@ -66,13 +71,38 @@ function make(el, { style = 'full', still = false, idle = false, base = '' }) {
       if (p <= reached) return;
       reached = p; since = performance.now(); next = Math.min(0.99, p + 0.12);
     },
+    /** The load in: the picture finishes, then fades over the walk. Returns how long until it has gone (ms). */
     done() {
-      if (gone || doneAt) return;
-      doneAt = performance.now();
+      if (gone) return 0;
+      if (doneAt) return Math.max(0, goneAt - performance.now());
       tick(); clearInterval(timer);
-      // (the picture fades over the walk, whose own things are rising under it)
+      const from = shown;                   // (where the bar stands)
+      doneAt = performance.now();
+      // (the picture finishes before it goes, however much of the load is still to come in behind it: the bar runs
+      // on to its end, what has not yet risen rises in its turn, quickly, the far things first, and once the last is up
+      // the picture fades over the walk, whose own things are rising under it. 29 Nov 2026: it had faded from wherever
+      // the bar stood - half way, on a first visit - and the walk had snapped in. Every part of it the browser's
+      // compositor's (a transition set going here, its delay with it), so it moves on whatever the walk's first frames
+      // hold up). With less motion asked for, the same, each thing coming in where it stands instead of rising)
+      const run = idle ? 0 : Math.round(700 + 900 * (1 - from));
+      if (bar) { bar.style.transition = `transform ${run}ms cubic-bezier(.45, .05, .25, 1)`; bar.style.transform = 'scaleX(1)'; }
+      let last = run;
+      if (!idle && atlasIn && waiting.length) {
+        const gap = Math.min(90, run * 0.6 / waiting.length), most = reduce ? SHOW_IN : RISE;
+        waiting.splice(0).forEach((p, i) => {
+          const delay = Math.round(i * gap);
+          if (reduce) p.el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: SHOW_IN, delay, easing: 'ease', fill: 'backwards' });
+          else { p.el.style.transitionDuration = RISE + 'ms'; p.el.style.transitionDelay = delay + 'ms'; }
+          p.el.classList.add('is-up');
+          last = Math.max(last, delay + most);
+        });
+      }
+      const at = Math.round(last + (idle ? 0 : HOLD));
+      el.style.transition = `opacity ${FADE}ms ease ${at}ms`;
       el.classList.add('is-done');
-      setTimeout(remove, 1300);
+      goneAt = doneAt + at + FADE;
+      setTimeout(remove, at + FADE + 100);
+      return at + FADE;
     },
     remove,
     update(o) {

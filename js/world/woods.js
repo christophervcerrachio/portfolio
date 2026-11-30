@@ -191,6 +191,19 @@ export function buildWoods(world, models, U, { far, near, mid, ladder } = {}) {
   const kinds = ['birch-0', 'birch-1', 'birch-2', 'birch-young-0', 'spruce-0', 'pine-0', 'oak-0'].filter((k) => models[k]);
   const birches = kinds.filter((k) => /^birch-\d/.test(k));
   if (!kinds.length) { group.userData.update = () => {}; group.userData.solidNear = () => []; return group; }
+  // (the far trees' cards' program made with the rest of the first view's under the loading picture: a kind's cards are
+  // made only once its pictures are drawn (bake, below), and the first frame to draw them had the card's compiler make
+  // their program there and then, the page waiting on it - 0.5 to 4.7 s of a first visit (hwemu, 29 Nov 2026). A card
+  // of no trees and never drawn, with the cards' own shaders: walk.js's prime makes the program every kind's share)
+  {
+    const stand = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0), new THREE.ShaderMaterial({
+      uniforms: { uTex: { value: null }, uSize: { value: new THREE.Vector2(1, 1) }, uBase: { value: 0 }, uSunDir: U.uSunDir, uCols: { value: 4 },
+        uTime: U.uTime, uRise: U.uRise, uGut: { value: 0 }, uMaxLod: { value: 0 } },
+      vertexShader: IMPOSTOR_VERT, fragmentShader: IMPOSTOR_FRAG, side: THREE.DoubleSide,
+    }), 1);
+    stand.count = 0; stand.visible = false; stand.frustumCulled = false; stand.name = 'impostor-stand-in'; stand.userData.noCast = true;
+    group.add(stand);
+  }
   const tiles = new Map();
   const tileTrees = (ti, tj) => {
     const key = ti + ',' + tj;

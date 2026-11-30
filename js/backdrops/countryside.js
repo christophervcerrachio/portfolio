@@ -605,25 +605,31 @@ export class CountrysideScene {
    *  view to whatever the picture shows under the surface (a bed, a wall's or a pier's face), and the world over it to
    *  mirror (world/terrain.js). Where the card cannot draw into a picture of half floats, the water as before: its depth
    *  to the bed's height, the sky in it. */
+  /** The copy of the near world's picture the water reads (_drawWater): its picture and the pass that fills it. Made with
+   *  the scene's own pictures (_targets), so the prime makes its program with the first view's (walk.js): made on the
+   *  water's first frame, it had had the card's compiler make it then, the page waiting on it - up to 1.1 s of a first
+   *  visit (hwemu, 29 Nov 2026). */
+  _waterCopy(rt) {
+    this.waterCopy = new THREE.WebGLRenderTarget(rt.width, rt.height, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false });
+    this.waterCopyU = { tColor: { value: null }, tDepth: { value: null }, uInvProj: { value: new THREE.Matrix4() }, uRevZ: { value: DEPTH.reversed ? 1 : 0 } };
+    const q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ uniforms: this.waterCopyU, depthTest: false, depthWrite: false,
+      vertexShader: 'varying vec2 vUv;\nvoid main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      // (the distance as the show pass reads it from the depth: the view's depth is drawn reversed - depthmode.js)
+      fragmentShader: 'uniform sampler2D tColor; uniform sampler2D tDepth; uniform mat4 uInvProj; uniform float uRevZ;\nvarying vec2 vUv;\n' +
+        'void main() {\n  float dz = texture2D(tDepth, vUv).r; dz = mix(dz, 1.0 - dz, uRevZ);\n' +
+        '  vec4 vp = uInvProj * vec4(vUv * 2.0 - 1.0, dz * 2.0 - 1.0, 1.0); vp /= vp.w;\n' +
+        '  gl_FragColor = vec4(texture2D(tColor, vUv).rgb, dz >= 0.99999 ? 60000.0 : length(vp.xyz));\n}' }));
+    q.frustumCulled = false;
+    this.waterCopyScene = new THREE.Scene(); this.waterCopyScene.add(q);
+    this.waterCopyCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  }
+
   _drawWater(renderer) {
     const rt = this.rt, S = this.landRings.sceneU;
     if (!rt?.depthTexture || !(this.hdr || renderer.extensions.has('EXT_color_buffer_half_float'))) {
       S.uSceneOn.value = 0; renderer.render(this.waterScene, this.cam); return;
     }
-    if (!this.waterCopy) {
-      this.waterCopy = new THREE.WebGLRenderTarget(rt.width, rt.height, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false });
-      this.waterCopyU = { tColor: { value: null }, tDepth: { value: null }, uInvProj: { value: new THREE.Matrix4() }, uRevZ: { value: DEPTH.reversed ? 1 : 0 } };
-      const q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ uniforms: this.waterCopyU, depthTest: false, depthWrite: false,
-        vertexShader: 'varying vec2 vUv;\nvoid main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
-        // (the distance as the show pass reads it from the depth: the view's depth is drawn reversed - depthmode.js)
-        fragmentShader: 'uniform sampler2D tColor; uniform sampler2D tDepth; uniform mat4 uInvProj; uniform float uRevZ;\nvarying vec2 vUv;\n' +
-          'void main() {\n  float dz = texture2D(tDepth, vUv).r; dz = mix(dz, 1.0 - dz, uRevZ);\n' +
-          '  vec4 vp = uInvProj * vec4(vUv * 2.0 - 1.0, dz * 2.0 - 1.0, 1.0); vp /= vp.w;\n' +
-          '  gl_FragColor = vec4(texture2D(tColor, vUv).rgb, dz >= 0.99999 ? 60000.0 : length(vp.xyz));\n}' }));
-      q.frustumCulled = false;
-      this.waterCopyScene = new THREE.Scene(); this.waterCopyScene.add(q);
-      this.waterCopyCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-    }
+    if (!this.waterCopy) this._waterCopy(rt);
     if (this.waterCopy.width !== rt.width || this.waterCopy.height !== rt.height) this.waterCopy.setSize(rt.width, rt.height);
     const C = this.waterCopyU;
     C.tColor.value = rt.texture; C.tDepth.value = rt.depthTexture; C.uInvProj.value.copy(this.cam.projectionMatrixInverse);
@@ -824,7 +830,11 @@ export class CountrysideScene {
   }
   /** The scene's own pictures made (its picture, the weather's map, the sky's panorama) before anything is drawn:
    *  what its programs are made for - walk.js prime(). */
-  prepare(renderer) { this._targets(renderer); }
+  prepare(renderer) {
+    this._targets(renderer);
+    // (and the water's copy of the picture, where the water reads one, so its program is made with the first view's)
+    if (this.waterScene && this.rt?.depthTexture && !this.waterCopy && (this.hdr || renderer.extensions.has('EXT_color_buffer_half_float'))) this._waterCopy(this.rt);
+  }
   _targets(renderer) {
     if (this.rt || !this.size) return;
     this.hdr = renderer.extensions.has('EXT_color_buffer_float');    // linear light with its highlights, where it can be drawn
@@ -1227,10 +1237,10 @@ export class CountrysideScene {
       this.weather.spell.overcast = sp.overcast; this.weather.spell.rain = sp.rain;
       this.light.rain = sp.rain;
       if (this.drizzle && this.cam) {
-        const W = this.U.uWindDir.value, v = (1.2 + 2.6 * w.gust) * (0.4 + 0.6 * (w.level ?? 1));
+        // (the drops fall straight down, the wind or no; each lands on the ground under it: the land's own height)
         const lc = (this._dropLight ??= new THREE.Color()).copy(this.U.uSkyColor.value).multiplyScalar(1.6), sc = (this._dropSun ??= new THREE.Color()).copy(this.U.uSunColor.value).multiplyScalar(0.12 * this.light.sun);
         lc.add(sc);
-        this.drizzle.update(t, dt, { cam: this.cam, rain: sp.rain, storm: sp.spell, wind: [W.x * v, W.y * v], light: lc, onRumble: () => this.sound?.rumble?.() });
+        this.drizzle.update(t, dt, { cam: this.cam, rain: sp.rain, storm: sp.spell, light: lc, ground: this._laterArgs?.world ?? this.ground, onRumble: () => this.sound?.rumble?.() });
       }
     }
     this.sound?.update(w, t, this.light.rain, { yaw: wrapAngle(L.yaw) });

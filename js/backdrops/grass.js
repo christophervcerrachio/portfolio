@@ -49,7 +49,7 @@ ${LAND_GLSL}
 uniform sampler2D uFlow;
 ${WAYS_GLSL}
 uniform float uWorldOn;   // the world's land loaded (world/terrain.js): the grass grows over all of it, not the hilltop only
-attribute vec2 aCell;      // the cell, counted from the camera's own (in cells)
+attribute ivec2 aCell;     // the cell, counted from the camera's own (in cells)
 uniform vec2 uOrg;         // the camera's cell (its number, east and south)
 uniform float uCell;       // the cells' size (m)
 uniform vec4 uFade;        // where this ring fades in (from, to) and out (from, to), m from the camera
@@ -70,7 +70,7 @@ float thick(float r) { return max(uFloor, r <= 3.0 ? 1.0 : r <= 12.0 ? pow(3.0 /
 float wider(float r) { return max(max(1.0, pow(r / 6.0, 0.55)), r * 0.00055 / 0.0055); }   // (and never thinner than about a pixel)
 
 void main() {
-  ivec2 c = ivec2(floor(uOrg + aCell + 0.5));
+  ivec2 c = ivec2(floor(uOrg + vec2(aCell) + 0.5));
   uint h = pcg(uint(c.x + 65536) * 2654435761u ^ pcg(uint(c.y + 65536) ^ (uint(uRing) * 2246822519u)));
   vec2 xz = (vec2(c) + vec2(next(h), next(h))) * uCell;
   float rank = next(h);
@@ -293,7 +293,14 @@ export function buildGrass(ground, U, { tier = 'high', hill, world, opt } = {}) 
       const g = new THREE.InstancedBufferGeometry();
       g.index = blade.index;
       g.setAttribute('position', blade.attributes.position);
-      g.setAttribute('aCell', new THREE.InstancedBufferAttribute(new Int16Array(l), 2));
+      // (the cells read by the shader as the whole numbers they are kept as (ivec2): read as floats, they had to be turned
+      // into floats on the card, which Direct3D 11 - the browser's way to the card on Windows - cannot do by itself, and
+      // the first frame to draw the grass had the card's compiler build its vertex shader again to do it, the land's
+      // heights and all, while the loading picture stood still: 1.6 s on a first visit on a fast desktop, twice that on a
+      // laptop (hwemu, 29 Nov 2026))
+      const cells = new THREE.InstancedBufferAttribute(new Int16Array(l), 2);
+      cells.gpuType = THREE.IntType;
+      g.setAttribute('aCell', cells);
       g.instanceCount = l.length / 2;
       const m = new THREE.Mesh(g, mat);
       m.frustumCulled = false; m.name = `grass-${k}-${s}`;

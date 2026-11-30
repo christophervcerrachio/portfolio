@@ -299,22 +299,35 @@ uniform float uWetS;
 float wetHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float wetNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(wetHash(i), wetHash(i + vec2(1.0, 0.0)), f.x), mix(wetHash(i + vec2(0.0, 1.0)), wetHash(i + vec2(1.0, 1.0)), f.x), f.y); }`;
-// (stone, plaster, timber and iron darker and glossier wet: what faces the sky all over, as soon as it is wet; a wall
-// in long, uneven runs from its ledges down, more of it the longer it rains; under an eave, a sill or a cornice dry)
+// (stone, plaster, timber and iron darker wet: what faces the sky all over as soon as it is wet, holding a film that
+// shines; a wall in ragged patches a metre or two across that spread and join the longer it rains, dark all over once
+// soaked and darker in its patches, and hardly glossier - plaster, stone and timber drink the rain and go dull. A wall's
+// rain had come down it in long, soft, even stripes, glossy - a wet wall read as a hanging cloth or wet paper, 25 Nov
+// 2026. Under an eave, a sill or a cornice dry. Which way a face looks is read off its shape, never off its grain: a
+// brick's or a stone's every little tilt read as facing the sky or under a ledge had wet it in a speckle of salt)
 const WET_FRAG = /* glsl */`
   if (uWetS > 0.001) {
-    vec3 nW = normalize(inverseTransformDirection(normal, viewMatrix));
+#ifdef FLAT_SHADED
+    vec3 wNs = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition)));
+#else
+    vec3 wNs = normalize(vNormal);
+#ifdef DOUBLE_SIDED
+    wNs *= gl_FrontFacing ? 1.0 : -1.0;
+#endif
+#endif
+    vec3 nW = normalize(inverseTransformDirection(wNs, viewMatrix));
     float wUp = smoothstep(0.35, 0.85, nW.y), wUnder = smoothstep(-0.1, -0.45, nW.y);
     vec2 wTg = vec2(-nW.z, nW.x); float wTl = length(wTg); wTg = wTl > 1e-4 ? wTg / wTl : vec2(1.0, 0.0);
-    float wAl = dot(vShW.xz, wTg);
-    float wRuns = wetNoise(vec2(wAl * 2.9, vShW.y * 0.23)) * 0.55 + wetNoise(vec2(wAl * 9.7 + 3.1, vShW.y * 0.6)) * 0.45;
-    float wWall = smoothstep(0.8 - 0.55 * uWetS, 0.95 - 0.45 * uWetS, wRuns);
-    float wetK = uWetS * max(wUp, wWall * 0.9) * (1.0 - wUnder);
-    diffuseColor.rgb *= 1.0 - 0.4 * wetK;
-    roughnessFactor = mix(roughnessFactor, roughnessFactor * 0.3 + 0.06, wetK);
+    vec2 wQ = vec2(dot(vShW.xz, wTg), vShW.y);
+    vec2 wWarp = vec2(wetNoise(wQ * 0.31 + 1.7), wetNoise(wQ * 0.29 + 8.3)) * 1.6;
+    float wP = wetNoise(wQ * 0.62 + wWarp) * 0.62 + wetNoise(wQ * 2.1 + wWarp * 1.7 + 4.4) * 0.38;
+    float wWall = max(smoothstep(0.78 - 0.7 * uWetS, 0.92 - 0.45 * uWetS, wP), smoothstep(0.55, 1.0, uWetS) * 0.75);
+    float wetK = uWetS * max(wUp, wWall) * (1.0 - wUnder);
+    diffuseColor.rgb *= 1.0 - mix(0.3 + 0.12 * wP, 0.4, wUp) * wetK;
+    roughnessFactor = mix(roughnessFactor, mix(roughnessFactor * 0.78, roughnessFactor * 0.3 + 0.06, wUp), wetK);
   }`;
 
-export function receiveSun(mat, U, { street = false, wide = false } = {}) {
+export function receiveSun(mat, U, { street = false, wide = false, dry = false } = {}) {
   if (!mat || mat.userData.sunRecv || mat.isShaderMaterial) return mat;
   mat.userData.sunRecv = true;
   const prev = mat.onBeforeCompile, own = Object.prototype.hasOwnProperty.call(mat, 'customProgramCacheKey') ? mat.customProgramCacheKey.bind(mat) : null;
@@ -332,10 +345,11 @@ export function receiveSun(mat, U, { street = false, wide = false } = {}) {
 #endif
     vShW = (modelMatrix * shw).xyz; }`);
     // (wide: a thing held in the hands, whose whole surface is a few texels of these pictures wide - read the pictures
-    //  with a footprint that grows as the sun gets low, so a shadow crosses it as a ramp rather than in blocks)
+    //  with a footprint that grows as the sun gets low, so a shadow crosses it as a ramp rather than in blocks; dry: a
+    //  thing the rain never wets - the book the walker holds, and the glove holding it)
     const shad = wide ? 'treeShadeWide(vShW + uSunDir * 0.15, 1.0 - clamp(abs(uSunDir.y) * 2.2, 0.0, 1.0))' : 'treeShade(vShW + uSunDir * 0.15)';
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vShW;\n#ifndef SUN_DIR_DECL\nuniform vec3 uSunDir;\n#endif\n${SHADOW_GLSL}\n${WET_GLSL}`)
-      .replace('#include <lights_physical_fragment>', `${mat.transparent ? '' : WET_FRAG}\n#include <lights_physical_fragment>`)
+      .replace('#include <lights_physical_fragment>', `${mat.transparent || dry ? '' : WET_FRAG}\n#include <lights_physical_fragment>`)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
   { float shS = ${shad}; reflectedLight.directDiffuse *= shS; reflectedLight.directSpecular *= shS; }`);
     if (street) sh.fragmentShader = sh.fragmentShader.replace('#include <lights_pars_begin>', `#include <lights_pars_begin>
@@ -351,7 +365,8 @@ vec3 streetHemi( in HemisphereLight hemiLight, in vec3 normal ) {
 #include <lights_fragment_begin>
 #undef getHemisphereLightIrradiance`);
   };
-  mat.customProgramCacheKey = () => keyBase + (street ? '-sunrecv-street' : '-sunrecv');
+  // (a held thing's own program: wide and dry in its name, so it is never one made for the street's)
+  mat.customProgramCacheKey = () => keyBase + (street ? '-sunrecv-street' : '-sunrecv') + (wide ? '-wide' : '') + (dry ? '-dry' : '');
   mat.needsUpdate = true;
   return mat;
 }

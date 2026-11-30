@@ -13,6 +13,7 @@ import { interiors } from './interiors.js';
 import { openings } from './openings.js';
 import { styleNow } from '../retro.js';
 import { buildFacadeRelief, CUT, reliefReach } from './facaderelief.js';
+import { plaster } from './plaster.js';
 import { gate, allowed, loadInTurn } from './reveal.js';
 import { tileStream } from './citytiles.js';
 import { gltfLoader } from '../gltf.js';
@@ -86,7 +87,9 @@ export function buildCityBlocks(U, { base = '', cities = ['spb', 'moscow'], extr
     // (a house front: rooms behind its windows - interiors.js)
     // (and its openings over its wall: the wall's picture is its wall alone, the windows and doors read from a picture of
     // their own - openings.js)
-    { const nm = m.name || ''; if (m.map && /^front-/.test(nm)) { interiors(m, 'facade-' + nm.slice(6), { base, cut: CUT, sky: U }); openings(m, 'facade-' + nm.slice(6), { base }); MATS[nm] ??= m; } }
+    // (and its plaster: its lime wash, the trowel's strokes, its sand and the dirt of years, dull - plaster.js; not the
+    // log house's logs, and no trowel over the merchant's brick and logs)
+    { const nm = m.name || ''; if (m.map && /^front-/.test(nm)) { interiors(m, 'facade-' + nm.slice(6), { base, cut: CUT, sky: U }); openings(m, 'facade-' + nm.slice(6), { base }); if (!/timber/.test(nm)) plaster(m, { trowel: !/merchant/.test(nm) }); MATS[nm] ??= m; } }
     // (a shopfront: its windows and door openings of their own, holes near the walker where the relief builds them -
     // none at 240 lines, whose relief builds no openings)
     { const nm = m.name || ''; if (m.map && /^shop-/.test(nm)) openings(m, nm, { base, cut: styleNow() && styleNow().lines <= 240 ? 0 : CUT }); }

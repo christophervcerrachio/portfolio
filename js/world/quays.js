@@ -62,12 +62,16 @@ export function landPatchMaterial(land) {
   const m0 = land?.rings?.[0]?.land?.material;
   if (!m0) return null;
   const vs = m0.vertexShader, at = vs.lastIndexOf('void main() {');
-  const slope = 'vec3 n = normalize(vec3(-hx, 2.0 * e, -hz));';
-  if (at < 0 || !m0.fragmentShader.includes(slope)) return null;
+  // (the land's slope, from the loop that works out each way's rise to the line that makes it the normal: cut whole, so
+  // the land's heights round the point are not worked out here for nothing - a loop's work is not always dropped by the
+  // card's compiler when nothing reads it, as the lines it replaced had been)
+  const fs0 = m0.fragmentShader, slope = 'vec3 n = normalize(vec3(-hx, 2.0 * e, -hz));', from = fs0.indexOf('float hx = 0.0, hz = 0.0;');
+  const to = fs0.indexOf(slope);
+  if (at < 0 || from < 0 || to < from) return null;
   return new THREE.ShaderMaterial({
     uniforms: { ...m0.uniforms, uInner: { value: new THREE.Vector4(0, 0, 0, 0) }, uScale: { value: 1 }, uCenter: { value: new THREE.Vector2() } },
     vertexShader: vs.slice(0, at) + 'void main() {\n  vW = position;\n  vSun = sunThrough(vW);\n  vec4 mv = viewMatrix * vec4(vW, 1.0);\n  vDist = -mv.z;\n  gl_Position = projectionMatrix * mv;\n}',
-    fragmentShader: m0.fragmentShader.replace(slope, 'vec3 n = normalize(cross(dFdx(vW), dFdy(vW))); if (n.y < 0.0) n = -n;'),
+    fragmentShader: fs0.slice(0, from) + 'vec3 n = normalize(cross(dFdx(vW), dFdy(vW))); if (n.y < 0.0) n = -n;' + fs0.slice(to + slope.length),
     defines: { ...(m0.defines ?? {}) }, glslVersion: m0.glslVersion,
   });
 }

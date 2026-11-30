@@ -84,6 +84,40 @@ export const TIERS = {
 const HEIR = { medium: 'gamecube', low: 'dreamcast', minimum: 'n64', gameboy: 'gba' };
 for (const [was, now] of Object.entries(HEIR)) TIERS[was] = TIERS[now];
 
+// Resolution first, then cuts (v0.0.184, his of 29 Nov 2026: erring on the side of the frames on every machine, the
+// picture kept whole enough to be in). A machine's parts decide its tier's resolution alone: the canvas's pixels against
+// the screen's (pixelRatio), the share of them the scene is drawn at (scale), and the samples that smooth its edges
+// (msaa). Every machine draws the full world - the ultra tier's - at that resolution, and the
+// frames bring the scene's share down, to LOWEST of the screen's pixels each way if they must; only a machine still too
+// slow there draws less of the world - the world of a lower tier (its `cut`), as much less as its frames say, kept for
+// its next visits - and only with the least world, gba's, does the picture go lower still, to LAST.
+// (Until v0.0.183 the tier decided both, and a laptop's built-in graphics drew no grass, no sun's shadows and its trees
+// and houses nearer from the first frame, whatever its resolution allowed.)
+export const RES = ['pixelRatio', 'scale', 'minScale', 'msaa'];
+/** The settings a machine draws with: the world of its cut (the full world, ultra, unless cut) at its tier's
+ *  resolution. */
+export function settingsOf({ tier, cut = 'ultra' }) {
+  const out = { ...(TIERS[cut] ?? TIERS.ultra) };
+  for (const k of RES) out[k] = TIERS[tier][k];
+  return out;
+}
+/** The least share of the screen's pixels each way the scene is drawn at before any of the world is cut: 35%. (Down
+ *  to the gba tier's 20%, the walk's least of all, a laptop's most common graphics drew its picture in blocks a hand
+ *  wide - 29 Nov 2026.) LAST: that least of all, with the gba tier's world alone. */
+export const LOWEST = 0.35, LAST = TIERS.gba.pixelRatio * TIERS.gba.minScale;
+// (what each tier's world costs a frame at the lowest resolution, against the full world's: the part of a frame that
+// does not shrink with the resolution - its triangles, its draws, its shadows - as dev\tests\hwcal184.js measured it on
+// his RTX 5090, 29 Nov 2026 (2.87 ms for the full world). A machine still too slow at the lowest resolution goes at once
+// to the richest world that should keep it at 25 ms a frame there - room for a busier view than the one measured - not
+// a step a visit)
+const CUT_COST = { ultra: 1, high: 0.72, xbox360: 0.38, gamecube: 0.22, dreamcast: 0.103, n64: 0.102, ps1: 0.053, gba: 0.053 };
+/** The cut for a machine measured at `ms` a frame at the lowest resolution with the world of `cut`: the richest world
+ *  below it expected to take 25 ms a frame or less there - the least, gba's, if none is. */
+export function cutFor(ms, cut) {
+  for (let j = ORDER.indexOf(cut) + 1; j < ORDER.length; j++) if (ms * CUT_COST[ORDER[j]] / CUT_COST[cut] <= 25) return ORDER[j];
+  return 'gba';
+}
+
 // How each older machine drew, as far as a browser can draw it again. lines: the picture's height (its width follows
 // the window); scaleUp: 'pixel' (each of its pixels a hard square) or 'smooth'; bits: the levels each colour channel
 // keeps (5: 32 levels, as a 15-bit picture; [5, 6, 5]: red, green and blue as a 16-bit picture keeps them) and
@@ -156,22 +190,31 @@ export function guessTier(gl) {
   else if (/iris(\(r\))? xe|radeon 7\d0m|radeon 8\d0m|780m|680m/.test(s)) { tier = 'gamecube'; why = 'recent built-in graphics'; }
   else if (/intel|uhd|iris|hd graphics|radeon\(tm\) graphics|radeon graphics|vega/.test(s)) { tier = 'dreamcast'; why = 'built-in graphics'; }
   else { tier = 'gamecube'; why = 'unknown graphics (' + (r || 'hidden') + ')'; }
-  // (a weak processor or little memory: a step lower)
+  // (a weak processor or little memory: a step lower in resolution)
   if (!locked && (threads <= 4 || mem <= 4)) { tier = step(tier, 1); why += ', few cores or little memory'; }
-  return { tier, why, gpu: r, locked };
+  // (and the world it starts with, where its parts say the full one will not do even at the lowest resolution: Intel's
+  // UHD and HD graphics on the processor - the most common laptops' - for which hwemu put the full world at 100 ms a
+  // frame there on a UHD 620, the gamecube tier's at 37 and the dreamcast tier's at 26 (29 Nov 2026); and a machine of
+  // 4 GB or less, which cannot hold the full world's pictures, 2.3 GB of them, in the memory its built-in graphics share.
+  // The frames decide from there, a step back up the next visit where they have room to spare)
+  let cut = 'ultra';
+  if (!locked && /intel/.test(s) && /uhd|hd graphics/.test(s) && !/iris|arc/.test(s)) { cut = 'dreamcast'; why += ', the dreamcast world'; }
+  if (!locked && mem <= 4) cut = ORDER.indexOf(cut) > ORDER.indexOf('gamecube') ? cut : 'gamecube';
+  return { tier, cut, why, gpu: r, locked };
 }
 
 export const step = (tier, by) => ORDER[Math.min(ORDER.length - 1, Math.max(0, ORDER.indexOf(tier) + by))];
 
-/** The tier to start at: the URL's ?gfx=, else the one chosen in the menu, else what this browser settled on before
- * (unless the chip changed), else the guess. `chosen`: someone picked it - it is never stepped down behind their back. */
+/** Where this machine starts: its tier - the resolution its parts allow - and its cut, how much of the world it draws:
+ * what this browser found this chip needs, else what its parts suggest (guessTier). { tier, cut, why, gpu, locked } */
 export function chooseTier(gl) {
   const g = guessTier(gl);
-  if (g.locked) return g;                                  // (a desktop card: ultra, whatever was remembered)
+  if (g.locked) return g;                                  // (a desktop card: ultra and the full world, whatever was kept)
   try {
     const kept = JSON.parse(localStorage.getItem(KEY) || 'null');
-    const was = kept && (HEIR[kept.tier] ?? kept.tier);    // (a class since replaced: its heir)
-    if (kept && kept.gpu === g.gpu && TIERS[was]) return { ...g, tier: was, why: kept.why };
+    // (only the cut is kept: the resolution is the parts' every visit. A tier kept by v0.0.183, which cut the world and
+    // the resolution together, is let go and measured again)
+    if (kept && kept.gpu === g.gpu && TIERS[kept.cut]) return { ...g, cut: kept.cut, why: kept.why };
   } catch { /* (no storage) */ }
   return g;
 }
@@ -191,5 +234,5 @@ export function keepChoice(id, gl) {
 }
 
 export function rememberTier(info) {
-  try { localStorage.setItem(KEY, JSON.stringify({ tier: info.tier, why: info.why, gpu: info.gpu, at: Date.now() })); } catch { /* (none) */ }
+  try { localStorage.setItem(KEY, JSON.stringify({ tier: info.tier, cut: info.cut ?? 'ultra', why: info.why, gpu: info.gpu, at: Date.now() })); } catch { /* (none) */ }
 }

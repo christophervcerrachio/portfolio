@@ -251,7 +251,54 @@ export async function loadWorld(base, { renderer, island } = {}) {
     if (fieldV > 0.5) return 'field';
     return 'grass';
   };
-  return { json, heightAt, landAt, waterAt, flowAt, groundAt, forestAt, roadAt, meadowAt, townAt, tex, uniforms, core, coverAt, circle: CI, inCircle };
+  const world = { json, heightAt, landAt, waterAt, flowAt, groundAt, forestAt, roadAt, meadowAt, townAt, tex, uniforms, core, coverAt, circle: CI, inCircle };
+  // the rain's puddles as the land's shader lays them (LAND_FRAG pudG, pudNoise), for the walker's footsteps (walk.js):
+  // how much of a puddle lies at (x, z), 0..1, the ground's wetness being `wet` (the shader's uWet). Where they lie,
+  // the shader's own numbers to the last bit (pudHash); the ground they lie on - the towns' paving, the ways' earth and
+  // stones (world.ways: paths.js), the ground trodden round the country's houses - and how level it is, as the shader
+  // works them out, near enough. The pavements, yards and gardens the cities lay over the land are the walker's to
+  // leave out (cityprops.js coveredAt)
+  const townLin = (x, z) => bilinear(townF, C.px, (x - C.x0) / C.span, (z - C.z0) / C.span);
+  world.puddleAt = (x, z, wet) => {
+    if (!(wet > 0.02) || !inCircle(x, z)) return 0;
+    const ways = world.ways;
+    const way = ways ? Math.max(smoothCPU(0.35, -0.35, ways.near(x, z)), ways.areaAt?.(x, z) ? 1 : 0) : 0;
+    let t = townLin(x, z);
+    if (t < 0.7) t = Math.max(t, Math.min(townLin(x + 11, z), townLin(x - 11, z)), Math.min(townLin(x, z + 11), townLin(x, z - 11)));
+    const g = Math.min(1, Math.max(way, smoothCPU(0.44, 0.56, t + (vnoise(x * 0.35, z * 0.35) - 0.5) * 0.08)));
+    if (g <= 0.05) return 0;
+    const H = world.heightAt, hx = H(x + 1, z) - H(x - 1, z), hz = H(x, z + 1) - H(x, z - 1), flatY = 2 / Math.hypot(hx, 2, hz);
+    if (flatY <= 0.9) return 0;
+    const lowP = pudNoise(x * 0.19 + 3.7, z * 0.19 + 3.7) * 0.55 + pudNoise(x * 0.61 + 9.2, z * 0.61 + 9.2) * 0.3 + pudNoise(x * 2.1 + 1.3, z * 2.1 + 1.3) * 0.15;
+    const fill = 0.78 - 0.2 * smoothCPU(0.15, 1, wet);
+    return smoothCPU(fill, fill + 0.035, lowP) * g * smoothCPU(0.95, 0.99, flatY);
+  };
+  // (Moscow's streets of beaten earth and sand, not setts, as the land's shader lays them (LAND_FRAG earthT): south of z
+  // -1000, wholly so by -1400, but for the Kremlin's ground and Red Square, paved (paved(): their outlines, kremlin.js
+  // fills them in). 0..1, for the footsteps (walk.js): a puddle in a street there lies on earth)
+  const inside = (P, n, x, z) => {
+    let c = false;
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+      const a = P[i], b = P[j];
+      if ((a.y > z) !== (b.y > z) && x < (b.x - a.x) * (z - a.y) / (b.y - a.y) + a.x) c = !c;
+    }
+    return c;
+  };
+  world.earthAt = (x, z) => {
+    const n = uniforms.uKremN.value | 0;
+    const paved = n >= 3 && (inside(uniforms.uKrem.value, n, x, z) || inside(uniforms.uRed.value, 4, x, z));
+    return paved ? 0 : 1 - smoothCPU(-1400, -1000, z);
+  };
+  return world;
+}
+// (the puddles' hash and noise, the shader's pudHash and pudNoise: whole numbers multiplied and mixed in 32 bits, the
+// same on the page as on the card)
+const pudHash = (i, j) => (Math.imul(Math.imul(i + 65536, 1597334673) ^ Math.imul(j + 65536, 3812015801), 1597334673) >>> 8) / 16777216;
+function pudNoise(x, y) {
+  const ix = Math.floor(x), iy = Math.floor(y);
+  let fx = x - ix, fy = y - iy; fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+  const a = pudHash(ix, iy), b = pudHash(ix + 1, iy), c = pudHash(ix, iy + 1), e = pudHash(ix + 1, iy + 1);
+  return a + (b - a) * fx + (c + (e - c) * fx - a - (b - a) * fx) * fy;
 }
 function smoothCPU(a, b, t) { const u = Math.min(1, Math.max(0, (t - a) / (b - a))); return u * u * (3 - 2 * u); }
 
@@ -267,6 +314,13 @@ uniform float uMeadowR;
 uniform vec3 uOpen[12];    // (the places kept open, x, z, r: no copse within r * 1.05 to r * 1.5; the CPU's openKeep)
 uniform vec3 uSpa[2];      // (the spa towns, x, z, r: no farmland added within r, back by 1.3 r - moreFields)
 uniform vec2 uKrem[20]; uniform float uKremN; uniform vec2 uRed[4];
+// (0, and nothing sets it - a program's uniforms start at 0: a count of turns the card's compiler cannot know before the
+// page runs, so a loop over the two ways round a point stays a loop and what it calls is compiled once, not once for each
+// way. Spelled out, the land's slope - landH and canopyH four times over - and the bare hills' made the land's program the
+// longest of the walk to compile: 7 to 10 s on a fast desktop's processor of a first visit's 10 to 15 s of programs, about
+// twice that on a laptop's (hwemu, 29 Nov 2026). Folded: a third less, the picture the same but for a level in the last
+// bit here and there, and no slower to draw - slopeAt, LAND_FRAG main)
+uniform highp int uLoopZero;
 // (inside the Kremlin's wall or on Red Square: 1, else 0; a point-in-polygon test, run only where the land is town)
 float paved(vec2 p) {
   if (uKremN < 3.0) return 0.0;
@@ -346,8 +400,14 @@ float landH(vec2 p) {
 }
 // the ground's slope at p (rise over run), from the land's height 12 m either way
 float slopeAt(vec2 p) {
-  vec2 e1 = vec2(12.0, 0.0), e2 = vec2(0.0, 12.0);
-  return length(vec2(landH(p + e1) - landH(p - e1), landH(p + e2) - landH(p - e2))) / 24.0;
+  // (each way's difference in a turn of its own, the same sums in the same order: uLoopZero)
+  float dx = 0.0, dz = 0.0;
+  for (int k = 0; k < 2 + uLoopZero; k++) {
+    vec2 e = k == 0 ? vec2(12.0, 0.0) : vec2(0.0, 12.0);
+    float d = landH(p + e) - landH(p - e);
+    if (k == 0) dx = d; else dz = d;
+  }
+  return length(vec2(dx, dz)) / 24.0;
 }
 // the woods' crowns, as a raised cover seen from afar (the near trees are real: woods.js), faded in past 1650 m, where
 // the trees' pictures end (1800 m). It had sunk between 520 and 320 m, while the trees stood there anyway, so a wooded
@@ -505,6 +565,18 @@ vec2 rainRings(vec2 p, float t, float sz) {
   }
   return g;
 }
+// (where the puddles lie: value noise over a hash of whole numbers, which the card and the page work out alike to the
+// last bit, so the walker's feet splash in a puddle where one is drawn - loadWorld puddleAt. The land's own hash12 is a
+// fraction of a product near 20,000, worked in single precision here and in double on the page, and the two part at one
+// corner in thirty: finehash.js)
+float pudHash(vec2 c) {
+  uvec2 q = uvec2(ivec2(c) + 65536) * uvec2(1597334673u, 3812015801u);
+  return float(((q.x ^ q.y) * 1597334673u) >> 8u) * (1.0 / 16777216.0);
+}
+float pudNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(pudHash(i), pudHash(i + vec2(1.0, 0.0)), f.x), mix(pudHash(i + vec2(0.0, 1.0)), pudHash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
 // (the rain's puddles: the sky and the near world mirrored in them - the near world's last picture and its distances,
 // countryside.js's water pass, a frame old; uSceneOn 0 on the far rings)
 uniform vec3 uSkyTop; uniform mat4 projectionMatrix; uniform sampler2D uScene; uniform vec2 uSceneTexel; uniform float uSceneOn;
@@ -583,8 +655,14 @@ void main() {
   // the slope from the land's own height round the point, over a step that grows with distance
   float e = clamp(d * 0.004, 1.0, 24.0), cd = length(p - cameraPosition.xz);
   vec2 ex = vec2(e, 0.0), ez = vec2(0.0, e);
-  float hx = landH(p + ex) + canopyH(p + ex, cd) - landH(p - ex) - canopyH(p - ex, cd);
-  float hz = landH(p + ez) + canopyH(p + ez, cd) - landH(p - ez) - canopyH(p - ez, cd);
+  // (across, then along: each way's rise in a turn of its own, the same sums in the same order - uLoopZero. The quays'
+  // streets cut from here to the slope's line below and work their own: world/quays.js)
+  float hx = 0.0, hz = 0.0;
+  for (int k = 0; k < 2 + uLoopZero; k++) {
+    vec2 o = k == 0 ? ex : ez;
+    float dh = landH(p + o) + canopyH(p + o, cd) - landH(p - o) - canopyH(p - o, cd);
+    if (k == 0) hx = dh; else hz = dh;
+  }
   vec3 n = normalize(vec3(-hx, 2.0 * e, -hz));
   float flatY = n.y;               // (how level the ground lies here, before the tiles' relief: the puddles')
   vec2 uv = coreUV(p);
@@ -874,15 +952,18 @@ void main() {
     vec3 skyT = mix(uSkyColor, dot(uSkyColor, vec3(0.2126, 0.7152, 0.0722)) * vec3(1.05, 1.0, 0.93), 0.5);
     lit += c * (skyT - uSkyColor) * (0.6 + 0.4 * n.y) * townW;
   }
-  // (and the rain's puddles on the paving: in its low places - the stones' own unevenness, a noise over a few metres -
-  // none in the first minute of rain, most of them after five, filling as it goes on; level ground only. Each holds the
-  // sky and the world over it (the near world's last picture, marched along the reflected ray, as the water does),
-  // rings spreading on it where the drops fall; the stones under it darker. Between them a wet film on the stones, the
-  // sky's light off it at a low angle)
-  if (uWet > 0.02 && pave > 0.05 && d < 220.0 && flatY > 0.9) {
-    float lowP = vnoise(p * 0.19 + 3.7) * 0.55 + vnoise(p * 0.61 + 9.2) * 0.3 + vnoise(p * 2.1 + 1.3) * 0.15;
+  // (and the rain's puddles on the paving and on the ways' beaten earth - the country's roads, tracks and paths, the
+  // ground trodden round its houses, Moscow's streets: in their low places - the ground's own unevenness, a noise over
+  // a few metres - none in the first minute of rain, most of them after five, filling as it goes on; level ground only.
+  // Each holds the sky and the world over it (the near world's last picture, marched along the reflected ray, as the
+  // water does), rings spreading on it where the drops fall; the ground under it darker. Between them, on the stones, a
+  // wet film, the sky's light off it at a low angle. (On the paving alone, none had lain anywhere out of a city's
+  // streets - 29 Nov 2026.) The page works the same out for the walker's feet: puddleAt, loadWorld)
+  float pudG = clamp(max(pave, roadV), 0.0, 1.0);
+  if (uWet > 0.02 && pudG > 0.05 && d < 220.0 && flatY > 0.9) {
+    float lowP = pudNoise(p * 0.19 + 3.7) * 0.55 + pudNoise(p * 0.61 + 9.2) * 0.3 + pudNoise(p * 2.1 + 1.3) * 0.15;
     float fill = 0.78 - 0.2 * smoothstep(0.15, 1.0, uWet);
-    float pud = smoothstep(fill, fill + 0.035, lowP) * pave * smoothstep(0.95, 0.99, flatY) * (1.0 - smoothstep(150.0, 220.0, d));
+    float pud = smoothstep(fill, fill + 0.035, lowP) * pudG * smoothstep(0.95, 0.99, flatY) * (1.0 - smoothstep(150.0, 220.0, d));
     float sheen = 0.35 * uWet * pave * (1.0 - pud);
     vec3 v = normalize(cameraPosition - vW);
     vec2 rg = rainRings(p, uTime, 0.45) * 0.16 * uRain * (1.0 - smoothstep(15.0, 45.0, d));

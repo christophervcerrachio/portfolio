@@ -173,6 +173,53 @@ export function buildCityProps(U, models = {}, { base = '', cities = ['spb', 'mo
   const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), sc = new THREE.Vector3(1, 1, 1), p = new THREE.Vector3();
   const models_ = {};
   const streams = [];                     // the yards' and pavements' tiles, a city each (citytiles.js)
+  // (where the cities' own ground lies over the land's - the yards' gravel, the lawns and beds, the pavements' slabs,
+  // kerbs and planks: each tile's flat triangles kept as they come in, in centimetres from the corner of their piece's
+  // box, sixteen bits each, for the walker's feet - a puddle the land's shader lays under them is not one he can step
+  // in: walk.js underfoot)
+  const COVER = new Map(), CC = 64;
+  const keepCover = (o) => {
+    const pa = o.geometry.attributes.position, ix = o.geometry.index, e = o.matrixWorld.elements;
+    if (!pa?.array && !pa?.data?.array) return;
+    const n = ix ? ix.count : pa.count, W = new Float32Array(n * 2);
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    for (let k = 0; k < n; k++) {
+      const v = ix ? ix.getX(k) : k, x = pa.getX(v), y = pa.getY(v), z = pa.getZ(v);
+      const wx = e[0] * x + e[4] * y + e[8] * z + e[12], wz = e[2] * x + e[6] * y + e[10] * z + e[14];
+      W[2 * k] = wx; W[2 * k + 1] = wz;
+      if (wx < x0) x0 = wx; if (wx > x1) x1 = wx; if (wz < z0) z0 = wz; if (wz > z1) z1 = wz;
+    }
+    if (!(x1 - x0 < 650 && z1 - z0 < 650)) return;
+    const keep = [];
+    for (let k = 0; k + 2 < n; k += 3) {
+      const ax = W[2 * k], az = W[2 * k + 1], bx = W[2 * k + 2], bz = W[2 * k + 3], cx = W[2 * k + 4], cz = W[2 * k + 5];
+      if (Math.abs((bx - ax) * (cz - az) - (bz - az) * (cx - ax)) < 0.02) continue;     // (a kerb's face, standing up)
+      keep.push(ax, az, bx, bz, cx, cz);
+    }
+    if (!keep.length) return;
+    const q = new Uint16Array(keep.length);
+    for (let i = 0; i < keep.length; i += 2) { q[i] = Math.round((keep[i] - x0) * 100); q[i + 1] = Math.round((keep[i + 1] - z0) * 100); }
+    const E = { x0, z0, x1, z1, q };
+    for (let i = Math.floor(x0 / CC); i <= Math.floor(x1 / CC); i++) for (let j = Math.floor(z0 / CC); j <= Math.floor(z1 / CC); j++) {
+      const k = i + ',' + j; let l = COVER.get(k); if (!l) COVER.set(k, (l = [])); l.push(E);
+    }
+  };
+  /** Whether the cities' own ground - a yard, a garden, a pavement - is laid over the land's at (x, z). */
+  group.userData.coveredAt = (x, z) => {
+    const l = COVER.get(Math.floor(x / CC) + ',' + Math.floor(z / CC));
+    if (!l) return false;
+    for (const E of l) {
+      if (x < E.x0 || x > E.x1 || z < E.z0 || z > E.z1) continue;
+      const px = (x - E.x0) * 100, pz = (z - E.z0) * 100, q = E.q;
+      for (let i = 0; i < q.length; i += 6) {
+        const d1 = (px - q[i + 2]) * (q[i + 1] - q[i + 3]) - (q[i] - q[i + 2]) * (pz - q[i + 3]);
+        const d2 = (px - q[i + 4]) * (q[i + 3] - q[i + 5]) - (q[i + 2] - q[i + 4]) * (pz - q[i + 5]);
+        const d3 = (px - q[i]) * (q[i + 5] - q[i + 1]) - (q[i + 4] - q[i]) * (pz - q[i + 1]);
+        if (!((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0))) return true;
+      }
+    }
+    return false;
+  };
   const light_ = {};
   const ready = Promise.all(Object.entries(KINDS).map(async ([k, f]) => {
     models_[k] = await partsOf(base + PDIR + f + '.glb', U).catch(() => null);
@@ -216,9 +263,10 @@ export function buildCityProps(U, models = {}, { base = '', cities = ['spb', 'mo
       }).catch(() => new Map()).finally(() => LM.itemEnd(url));
       // (and handed to the houses' relief, whose door steps are of the pavement's stone and planks: facaderelief.js)
       if (ground) library.then((lib) => { ground[city] = lib; });
-      // (the flat ground - gravel, lawn, beds, pavements - throws no shadow; the hedges and the gardens' walls do)
+      // (the flat ground - gravel, lawn, beds, pavements - throws no shadow; the hedges and the gardens' walls do; and
+      // where it lies is kept for the walker's feet: coveredAt)
       streams.push(tileStream({ base, city, kind: 'g', show: yardNear, group, library, changed,
-        each: (o) => { if (!/hedge|gwall|coping/.test((o.material.name || '').toLowerCase())) o.userData.noCast = true; } }));
+        each: (o) => { if (!/hedge|gwall|coping/.test((o.material.name || '').toLowerCase())) { o.userData.noCast = true; keepCover(o); } } }));
     }
     // (the lists read and sorted into tiles in a worker - props-worker.js: Moscow's alone is 12 MB - and the porticos
     // from the city's houses (city_blender.py: Moscow's mansions only) with them)

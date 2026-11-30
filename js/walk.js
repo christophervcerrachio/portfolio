@@ -1,7 +1,8 @@
 // The site, as a walk: the countryside scene (backdrops/countryside.js), the full page, walked in the first person.
 // A click takes the mouse (and starts the sound: a browser allows sound only after a click or a key); the mouse looks
 // round; W A S D or the arrow keys walk, Shift sprints, Space jumps, C crouches, X lies prone (C and X again stand up);
-// the wheel zooms in and out; Esc lets the mouse go. Where the browser will not take the mouse, moving it looks round.
+// the wheel zooms in and out (the book up, it brings the book nearer); Esc lets the mouse go. Where the browser will not
+// take the mouse, moving it looks round.
 // The walker holds a book (book.js): right click brings it up to the face - the places to travel to on its right page,
 // the plate leaf on its left, a printer's hand moved over them with the mouse - and right click lowers it again.
 // While the mouse is not taken, "Click to look around" shows in the middle (the only thing drawn over the scene); on a touch
@@ -10,7 +11,7 @@
 // For tests and stills: ?t=<seconds> shows that moment, ?still holds it; window.__walk is the scene and its controls.
 // Dev only (remove with the free-cam): P copies the view's pose, then a box dragged round the problem; __walk.pose()
 // reads the pose and __walk.goTo(pose) returns to it.
-import { chooseTier, guessTier, rememberTier, step, TIERS, ORDER, STYLES } from './hardware.js';
+import { chooseTier, rememberTier, step, settingsOf, cutFor, LOWEST, LAST, STYLES } from './hardware.js';
 import { setTextureCap } from './texcap.js';
 import { useStyle } from './retro.js';
 import { initDepth } from './depthmode.js';
@@ -61,8 +62,10 @@ export async function initWalk(container, opts = {}) {
   // check and the frame time keeps adjusting - hardware.js)
   // (?tune={"blocksMerge":0,...}: the tier's settings tried otherwise, for measuring them - a test's, never a visitor's)
   let tune = {}; try { tune = JSON.parse(params.get('tune') || '{}'); } catch { /* (none) */ }
-  const gfxInfo = chooseTier(renderer.getContext()), GFX = { ...TIERS[gfxInfo.tier], ...tune };
-  console.info('[gfx]', gfxInfo.tier, '-', gfxInfo.why, '-', gfxInfo.gpu);
+  // (the full world at the tier's resolution, or the world of its cut where this machine was found to need less of it -
+  // hardware.js settingsOf)
+  const gfxInfo = chooseTier(renderer.getContext()), GFX = { ...settingsOf(gfxInfo), ...tune };
+  console.info('[gfx]', gfxInfo.tier, '- the world of', gfxInfo.cut, '-', gfxInfo.why, '-', gfxInfo.gpu);
   // (below the full look, an older machine's way of drawing - hardware.js STYLES, retro.js: its own number of lines
   // whatever the screen, its textures' filtering, its corners on the pixel grid; set before anything is made)
   const retro = useStyle(GFX.style ? STYLES[GFX.style] : null, canvas);
@@ -72,6 +75,11 @@ export async function initWalk(container, opts = {}) {
   const overLow = !!retro && !still && !params.has('nobook');
   if (overLow) canvas.style.imageRendering = 'auto';
   renderer.setPixelRatio(retro && !overLow ? 1 : Math.min(devicePixelRatio || 1, retro ? 2 : GFX.pixelRatio));
+  // (the least share of the canvas the scene comes down to before any of the world is cut - hardware.js LOWEST, 35% of
+  // the screen's pixels each way - or, with the least of the world already, the least of all, LAST; a desktop card's own
+  // least, which holds the full resolution, for a desktop card, and a test's ?tune its own)
+  const FLOOR = gfxInfo.locked || 'minScale' in tune ? GFX.minScale
+    : Math.min(GFX.minScale, (gfxInfo.cut === 'gba' ? LAST : LOWEST) / renderer.getPixelRatio());
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   // (a graphics card thrown out, reset, or run out of memory: the walk's pictures, its programs and its buffers are
   // gone with the context and never come back on their own - it showed as a dead, black, silent page. The loss is
@@ -155,7 +163,7 @@ export async function initWalk(container, opts = {}) {
     LM.itemStart = (url) => { if (!cityFile(url)) managerOther++; return start.call(LM, url); };
     LM.itemEnd = (url) => { if (!cityFile(url)) managerOther = Math.max(0, managerOther - 1); return end.call(LM, url); }; }
   const loading = startLoading(document.querySelector('.walk-load'), { style: GFX.style ?? 'full', still, base });
-  let framesSince = 0, veilUp = !still, gfxChecked = still, bench = null, benchLast = null;
+  let framesSince = 0, veilUp = !still, gfxChecked = still, bench = null, benchLast = null, benchFrom = null, benchSkip = 6;
   // (the look the walk was meant to open on, and the moment the loading picture is gone: nothing turns the view before it)
   let firstLook = null, stillUntil = 0;
   // (a place chosen in the book: the loading picture up over the walk while he is carried there - travel, below)
@@ -167,6 +175,14 @@ export async function initWalk(container, opts = {}) {
   let busy = 0; try { new PerformanceObserver((l) => { for (const e of l.getEntries()) busy += e.duration; }).observe({ type: 'longtask', buffered: true }); } catch { /* (none) */ }
   const tl = (label) => { console.info('[load]', label, Math.round(performance.now()), 'busy', Math.round(busy)); loading?.stage(label); report.stage(label, busy); };
   let settledAt = null;
+  // (the first frames' fences, oldest first: how many the card has passed since the last look, polled without waiting)
+  const gl = renderer.getContext(), fences = [];
+  const fencesDone = () => {
+    let k = 0;
+    while (fences.length && gl.getSyncParameter(fences[0], gl.SYNC_STATUS) === gl.SIGNALED) { gl.deleteSync(fences.shift()); k++; }
+    return k;
+  };
+  const dropFences = () => { while (fences.length) gl.deleteSync(fences.shift()); };
   function veilCheck(now) {
     if (!veilUp) return;
     // (the first view in: the scene built from its files, its programs made, the ground's close tiles laid)
@@ -175,38 +191,63 @@ export async function initWalk(container, opts = {}) {
     if (settled && settledAt === null) tl('first view in');
     // (once the first view is in and has drawn a second, every shader made, with every texture and model it will use;
     // then the picture lifts)
-    // (the first frames once it is in, still under the picture, measured: far too slow for the tier guessed, and the
-    // walk loads again a tier or two lower before anyone sees it - at most twice a visit; hardware.js. Nothing else is
-    // being read then: the rest is asked for only once the picture has lifted)
+    // (the first frames once it is in, still under the picture, measured: far too slow, and the scene is drawn at the
+    // lowest resolution there is and measured again; still far too slow there, and the walk loads again with less of the
+    // world before anyone sees it - at most twice a visit; hardware.js. Nothing else is being read then: the rest is
+    // asked for only once the picture has lifted)
     // (only while the page is in front and focused: a window behind others has its frames held to one a second by the
     // browser, which read as a machine at 1 fps - and dropped an RTX 5090 to the lowest tier in testing)
     const watched = document.visibilityState === 'visible' && document.hasFocus();
-    if (!watched) benchLast = null;
+    if (!watched) { benchLast = null; dropFences(); }
     if (settled && !gfxChecked && watched) {
-      if (benchLast !== null) {
-        const d = now - benchLast;
-        if (Math.abs(d - 1000) > 15) (bench ??= []).push(d);       // (not the browser's one-a-second hold)
+      // (by the card's own pace: a fence after each frame, and the time between the frames' fences being passed. Under
+      // the picture the frames are not shown, and the page draws them as fast as it likes until the card's queue is
+      // full - their own pace there had read 6 ms a frame on a machine at 65, hwemu 29 Nov 2026)
+      const done = fencesDone();
+      if (done > 0) {
+        if (benchLast !== null) {
+          const d = (now - benchLast) / done;
+          // (the first half dozen let go: after the first view's long last task the card's queue is empty, and its
+          // frames come quickly until it has filled again)
+          for (let i = 0; i < done; i++) {
+            if (benchSkip > 0) benchSkip--;
+            else if (Math.abs(d - 1000) > 15) (bench ??= []).push(d);  // (not the browser's one-a-second hold)
+          }
+        }
+        benchLast = now;
       }
-      benchLast = now;
+      fences.push(gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0));
       bench ??= [];
-      if (bench.length >= 12) {
-        gfxChecked = true;
-        const med = bench.slice(2).sort((a, b) => a - b)[5];
-        const steps = med > 250 ? 3 : med > 110 ? 2 : med > 55 ? 1 : 0;
+      benchFrom ??= now;
+      // (a dozen frames - or, where they come slowly, half a dozen once a second and a half has gone)
+      if (bench.length >= 12 || (bench.length >= 6 && now - benchFrom > 1500)) {
+        const S = bench.slice(2).sort((a, b) => a - b), med = S[S.length >> 1];
+        // (slower than 30 frames a second: the resolution first - the least it may come to, at once, and the frames
+        // measured again - and only then less of the world, loading again; his of 29 Nov 2026, resolution first, then
+        // cuts, erring on the side of the frames. Until v0.0.184 only a frame of 55 ms or more stepped down)
+        const steps = med > 33 ? 1 : 0;
+        if (steps && quality.scale > FLOOR + 1e-3 && !gfxInfo.forced && !gfxInfo.locked) {
+          console.info('[gfx]', Math.round(med), 'ms a frame at', gfxInfo.tier, '- the lowest resolution, measured again');
+          // (its first few frames let go, as the first view's are: the card's queue, emptied by the change of size, fills
+          // again before the frames come at their own pace - measured at once, a frame of 100 ms had read as one of 55)
+          quality.scale = FLOOR; frame(); bench = []; benchLast = null; benchFrom = null; benchSkip = 6; dropFences();
+          return;
+        }
+        gfxChecked = true; dropFences();
         let tries = 0; try { tries = +sessionStorage.getItem('career-gfx-tries') || 0; } catch { /* (none) */ }
-        const to = step(gfxInfo.tier, steps);
-        if (steps && to !== gfxInfo.tier && !gfxInfo.forced && !gfxInfo.locked && tries < 2) {
+        // (and the world cut as far as the frames say it must be, at once: hardware.js cutFor)
+        const to = steps ? cutFor(med, gfxInfo.cut) : gfxInfo.cut;
+        if (steps && to !== gfxInfo.cut && !gfxInfo.forced && !gfxInfo.locked && tries < 2) {
           try { sessionStorage.setItem('career-gfx-tries', String(tries + 1)); } catch { /* (none) */ }
-          rememberTier({ ...gfxInfo, tier: to, why: `measured ${Math.round(med)} ms a frame at ${gfxInfo.tier}` });
-          console.info('[gfx]', Math.round(med), 'ms a frame at', gfxInfo.tier, '- loading again at', to);
+          rememberTier({ ...gfxInfo, cut: to, why: `measured ${Math.round(med)} ms a frame at the lowest resolution` });
+          console.info('[gfx]', Math.round(med), 'ms a frame at the lowest resolution - loading again with the world of', to);
           loading?.say('Adjusting the graphics to this computer…');
           location.reload(); return;
         }
-        // (a remembered tier below what the parts suggest, and frames to spare: the next visit a tier higher, so a
-        // machine that was only busy once is not held low for good)
+        // (a world cut below the full one, and frames to spare: the next visit a step more of it, so a machine that was
+        // only busy once is not held low for good)
         if (!gfxInfo.forced && !gfxInfo.locked) {
-          const guessed = guessTier(renderer.getContext()).tier;
-          if (med < 11 && ORDER.indexOf(gfxInfo.tier) > ORDER.indexOf(guessed)) rememberTier({ ...gfxInfo, tier: step(gfxInfo.tier, -1), why: `${Math.round(med)} ms a frame at ${gfxInfo.tier}: room to spare` });
+          if (med < 11 && gfxInfo.cut !== 'ultra') rememberTier({ ...gfxInfo, cut: step(gfxInfo.cut, -1), why: `${Math.round(med)} ms a frame with the world of ${gfxInfo.cut}: room to spare` });
           else rememberTier(gfxInfo);
         }
       }
@@ -220,7 +261,10 @@ export async function initWalk(container, opts = {}) {
     // comes, rising out of the ground in its place within the walk's own share of a frame (world/arrive.js): nothing
     // loaded in bulk, nothing more under the picture. Before, the picture waited for a look all the way round, the
     // country places' models and the frames to settle - 5 to 19 s)
-    if (!(settled && framesSince > 2 && (gfxChecked || !watched || now - settledAt > 1500))) return;
+    // (the picture waits for the frames' measure, which may load the walk again with less of the world - six seconds at
+    // most: until v0.0.184 it lifted at a second and a half, and a machine slow enough to need less of the world was
+    // shown a few frames a second instead, its measure left unfinished under a picture that had gone)
+    if (!(settled && framesSince > 2 && (gfxChecked || !watched || now - settledAt > 6000))) return;
     // (and the book made ready under the picture - its programs and pictures, book.prime - so nothing of it is made in the
     // walk; a book still not in eight seconds after the view is, the walk opens without waiting for it)
     if (book && !book.primed && now - settledAt < 8000) return;
@@ -245,27 +289,26 @@ export async function initWalk(container, opts = {}) {
     }
     {
         veilUp = false; tl('veil lifted'); held.clear(); opened = true; openedAt = now;
-        controls?.show(true);
         open();
         // (a first visit's cities asked for once the places round the walker are in, so that what he sees first comes
         // first: asked for together, the cities' 190 MB and the places' models had shared the line)
         if (!citiesAsked) (s.restNear ?? Promise.resolve()).then(askCities, askCities);
         // (the walk shown looking where it was meant to - the windmill, or where the walker looked before a change of
-        // graphics - whatever reached the view meanwhile; and still nothing turns it until the picture has faded away
-        // (loading.js: 1.3 s): the mouse moved while the picture was still going had turned the view before it was seen)
+        // graphics - whatever reached the view meanwhile; and still nothing turns it until the picture has finished and
+        // faded away (loading.js done): the mouse moved while the picture was still going had turned the view before it
+        // was seen. The controls' pane comes in then too, over the walk, not under the picture: tick)
         if (firstLook) {
           const L = s.look;
           L.anchor = null; L.yaw = (+firstLook.yaw || 0) / DEG; L.pitch = (+firstLook.pitch || 0) / DEG; L.goal = [L.yaw, L.pitch];
           L.zoom = L.zoomGoal = Math.min(s.zoomMax, Math.max(1, +firstLook.zoom || 1)); s._lens();
         }
-        stillUntil = performance.now() + 1400;
         // (the load's report kept: loadreport.js)
         const I = renderer.info;
-        report.finish({ tier: gfxInfo.tier, busyS: +(busy / 1000).toFixed(1), firstVisit: cityFirst, citiesBehind: cityBehind, card: { programs: I.programs?.length ?? null, textures: I.memory.textures, geometries: I.memory.geometries, draws: I.render.calls, triangles: I.render.triangles },
+        report.finish({ tier: gfxInfo.tier, cut: gfxInfo.cut, busyS: +(busy / 1000).toFixed(1), firstVisit: cityFirst, citiesBehind: cityBehind, card: { programs: I.programs?.length ?? null, textures: I.memory.textures, geometries: I.memory.geometries, draws: I.render.calls, triangles: I.render.triangles },
           // (the load's own frames by the percentiles, beside the card's book: medians hid the stalls - stats(), the
           // performance research of 19 Nov 2026, item 1)
           frameStats: (() => { const S = stats(); return { frames: S.frames, p50: S.p50, p95: S.p95, p99: S.p99, max: S.max, over50: S.over50, over100: S.over100 }; })() });
-        loading?.done();
+        stillUntil = performance.now() + Math.max(1400, loading?.done() ?? 0);
     }
   }
   let opened = false, openedAt = 0, doneAt = null, paceLast = null, paceMid = null;
@@ -290,6 +333,10 @@ export async function initWalk(container, opts = {}) {
         compileView(s.land), compileShadow(s.land),
         // (the near water, drawn after the land over a copy of its picture: countryside.js _drawWater)
         s.waterScene ? compileView(s.waterScene) : null,
+        // (the weather's map, its program made beside these and the map drawn once it is: backdrops/weather.js)
+        s.weather?.ready,
+        // (and the copy of the picture the water reads: countryside.js _waterCopy)
+        s.waterCopyScene ? compileView(s.waterCopyScene, { camera: s.waterCopyCam, scene: s.waterCopyScene, target: s.waterCopy }) : null,
         renderer.compileAsync(stage, camera).catch(() => {}),
       ]);
     } catch (e) { console.warn('programs', e); }
@@ -587,12 +634,13 @@ export async function initWalk(container, opts = {}) {
     trip.inSince = placeIn() ? (trip.inSince ?? now) : null;
     if (!(trip.inSince !== null && now - trip.inSince >= TRAVEL.settle) && now - trip.at < TRAVEL.most * 1000) return;
     bulkArrivals(false);
-    // (lifted as the first picture lifts: faded over the walk, nothing turning the view until it has gone - loading.js)
+    // (lifted as the first picture lifts: finished and faded over the walk, nothing turning the view until it has gone -
+    // loading.js done; the controls' pane back then: tick)
     if (trip.el) { trip.el.style.opacity = ''; trip.el.style.transition = ''; }
-    trip.pic?.done();
-    trip = null; travelUp = false; held.clear(); stillUntil = now + 1400;
+    const fading = trip.pic?.done() ?? 0;
+    trip = null; travelUp = false; held.clear(); stillUntil = now + Math.max(1400, fading);
     quality.tried = 0; quality.wait = quality.rest = 2;     // (a new place: its own frames decide, the old waits forgotten)
-    controls?.show(!book?.up); mouseState();
+    mouseState();
   }
 
   function takeMouse() {
@@ -681,6 +729,8 @@ export async function initWalk(container, opts = {}) {
     e.preventDefault();
     startSound();
     const px = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);
+    // (the book up: the wheel brings it nearer the eyes or back, the view behind it as it was - book.js zoomBy)
+    if (book?.up) { if (!frozen() && book.zoomBy(px * (e.ctrlKey ? 5.5 : 1))) controls?.used('zoom'); return; }
     zoomTo(s.look.zoomGoal * Math.min(2, Math.max(0.5, Math.exp(-px * (e.ctrlKey ? 0.01 : 0.0018)))));
     if (!frozen()) controls?.used('zoom');
   }, { passive: false });
@@ -741,7 +791,8 @@ export async function initWalk(container, opts = {}) {
     const len = (run ? SPEED.run : SPEED.walk) * STANCE[stance.now].speed * every;
     if (stride >= len && stance.y === 0) { stride = 0; steps?.step(underfoot(), { stance: stance.now, run }); }
   }
-  // what is underfoot: a bridge's planks, a way's dirt (a town's cobbles), else the ground (terrain.js groundAt)
+  // what is underfoot: a bridge's planks, a puddle in the rain, a way's dirt (a town's cobbles), else the ground
+  // (terrain.js groundAt)
   let stride = 0;
   function underfoot() {
     const W = s.world, x = s.at.x, z = s.at.z;
@@ -749,6 +800,20 @@ export async function initWalk(container, opts = {}) {
     if (s.bridges?.userData.deckAt(x, z) != null) return s.cityBridges?.userData.stoneAt?.(x, z) ? 'cobble' : 'wood';
     const g = W.groundAt?.(x, z) ?? 'grass';
     if (g === 'water') return 'water';
+    // (Moscow's unpaved streets and squares - all but the Kremlin's and Red Square (terrain.js earthAt) - and the
+    // city's own ground laid over the land: a pavement, a yard, a garden (cityprops.js coveredAt))
+    const covered = !!s.cityProps?.userData.coveredAt?.(x, z), earth = g === 'town' && (W.earthAt?.(x, z) ?? 0) > 0.5;
+    // (a puddle where the land's shader lays one, as wet as the ground is now (terrain.js puddleAt) - not under the
+    // city's own ground: the step a splash, the ground's own under the water - on a town's setts (or bare rock) the
+    // heel strikes stone, on the earth of the ways, the yards and Moscow's streets it sinks into mud. The two grounds a
+    // puddle lies on)
+    const wet = s.U?.uWet?.value ?? 0;
+    if (wet > 0.02 && (W.puddleAt?.(x, z, wet) ?? 0) > 0.5 && !covered) {
+      return g === 'rock' || (g === 'town' && !earth) ? 'puddle-cobble' : 'puddle-dirt';
+    }
+    // (dry, Moscow's streets the hard clay of a street the sun has baked, firmer than a country road's dirt - 29 Nov
+    // 2026: until v0.0.184 they had sounded of setts)
+    if (earth && !covered) return 'clay';
     if (W.ways && W.ways.near(x, z) < 0.15) return g === 'town' ? 'cobble' : 'dirt';
     return { road: 'dirt', town: 'cobble' }[g] ?? g;
   }
@@ -848,10 +913,10 @@ export async function initWalk(container, opts = {}) {
             // (a step back up that cost frames: back to the size it came from, and the next try twice as long in
             //  coming - two spells, four, eight, up to forty, about a minute - so the two sizes do not flicker)
             quality.scale = tried; quality.rest = Math.min(40, quality.rest * 2); quality.wait = quality.rest; quality.good = 0; frame();
-          } else if (med > 22 && quality.scale > GFX.minScale) {
-            quality.scale = Math.max(GFX.minScale, quality.scale * Math.max(0.6, Math.min(0.9, Math.sqrt(18 / med)))); quality.good = 0; quality.wait = quality.rest; frame();
-          } else if (manySlow && p95 > 45 && quality.scale > GFX.minScale) {
-            quality.scale = Math.max(GFX.minScale, quality.scale * 0.92); quality.good = -9; quality.wait = Math.max(9, quality.rest); frame();
+          } else if (med > 22 && quality.scale > FLOOR) {
+            quality.scale = Math.max(FLOOR, quality.scale * Math.max(0.6, Math.min(0.9, Math.sqrt(18 / med)))); quality.good = 0; quality.wait = quality.rest; frame();
+          } else if (manySlow && p95 > 45 && quality.scale > FLOOR) {
+            quality.scale = Math.max(FLOOR, quality.scale * 0.92); quality.good = -9; quality.wait = Math.max(9, quality.rest); frame();
           } else if (med < 17.5 && quality.scale < GFX.scale && ++quality.good >= 3) { quality.scale = Math.min(GFX.scale, quality.scale / 0.85); quality.good = 0; frame(); }
           else if (med >= 17.5 && med <= 22 && quality.scale < GFX.scale && --quality.wait <= 0) {
             // (22 Nov 2026: between the two - frames neither slow enough to shrink the picture nor quick enough to grow
@@ -862,11 +927,13 @@ export async function initWalk(container, opts = {}) {
             quality.tried = quality.scale; quality.med = med; quality.good = 0; quality.scale = Math.min(GFX.scale, quality.scale / 0.85); frame();
           }
           else if (med >= 17.5) quality.good = 0;
-          // (at the floor and still under 25 a second for a while: the next visit starts a tier lower)
-          if (med > 40 && quality.scale <= GFX.minScale + 1e-3) {
-            if (++quality.slow === 4 && !gfxInfo.forced && !gfxInfo.locked) {
-              rememberTier({ ...gfxInfo, tier: step(gfxInfo.tier, 1), why: `${Math.round(med)} ms a frame at the lowest resolution of ${gfxInfo.tier}` });
-              console.info('[gfx] still slow at', gfxInfo.tier, '- the next visit starts at', step(gfxInfo.tier, 1));
+          // (at the lowest resolution and still under 25 a second for a while: the next visit draws less of the world -
+          // as much less as the frames say, hardware.js cutFor - its resolution its parts' again, coming down as it must)
+          if (med > 40 && quality.scale <= FLOOR + 1e-3) {
+            if (++quality.slow === 4 && !gfxInfo.forced && !gfxInfo.locked && gfxInfo.cut !== 'gba') {
+              const to = cutFor(med, gfxInfo.cut);
+              rememberTier({ ...gfxInfo, cut: to, why: `${Math.round(med)} ms a frame at the lowest resolution with the world of ${gfxInfo.cut}` });
+              console.info('[gfx] still slow at the lowest resolution - the next visit draws the world of', to);
             }
           } else quality.slow = 0;
         }
@@ -880,8 +947,8 @@ export async function initWalk(container, opts = {}) {
     if (s.ready) { if (s.freeCam.on) fly(dt); else { body(dt); walk(dt); } }
     book?.update(dt);
     // (the controls' pane not over the book while it is up - its left page's foot is where the pane stands: shown again
-    // as the book is lowered)
-    controls?.show(!veilUp && !travelUp && !book?.up);
+    // as the book is lowered; nor under a loading picture, finishing or fading: shown once it has gone - frozen)
+    controls?.show(!frozen() && !book?.up);
     renderAt(clock);
   }
   renderAt(clock);
@@ -923,7 +990,11 @@ export async function initWalk(container, opts = {}) {
     L.anchor = null; L.yaw = (+p.yaw || 0) / DEG; L.pitch = (+p.pitch || 0) / DEG; L.goal = [L.yaw, L.pitch];
     L.zoom = L.zoomGoal = Math.min(s.zoomMax, Math.max(1, +p.zoom || 1)); s._lens();
     if (p.t !== undefined) clock = +p.t;
-    renderAt(clock);
+    // (drawn at once - but not while the programs are still being made under the loading picture (prime): the first
+    // look, put in place as the scene is built, had drawn the land there and then, and the page waited on the card's
+    // compiler for its program - 7 to 9 s on a first visit on a fast desktop, the loading bar standing still meanwhile
+    // (hwemu, 29 Nov 2026). The frames draw it once the programs are made)
+    if (!warming) renderAt(clock);
     return JSON.stringify(pose());
   }
   // P: the pose is copied at once; then a box may be dragged round the problem (the mouse is let go for it), and the
@@ -1005,7 +1076,9 @@ export async function initWalk(container, opts = {}) {
     //  asking for one arrival far off, to see whether a travel waits for it - the whole point of backlog item 3)
     stats, arrive, get nearWaiting() { return nearWaiting(); }, get travelUp() { return travelUp; },
     get book() { return book; },
-    get controls() { return controls; } };
+    get controls() { return controls; },
+    // (for tests: what the walker's next step falls on, as footsteps.js is told it)
+    get underfoot() { return underfoot(); } };
   window.__walk = api;
   window.__walkReady = true;
   return api;

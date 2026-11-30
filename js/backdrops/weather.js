@@ -95,7 +95,8 @@ void main() {
   gl_FragColor = vec4(c, clamp(thick, 0.0, 1.0), base, rain);
 }`;
 
-/** The weather: its map (texture), the uniforms every shader under it shares, and its read-out on the CPU. */
+/** The weather: its map (texture), the uniforms every shader under it shares, and its read-out on the CPU; `ready`, a
+ *  promise of the map drawn (its read-out the clear sky's until then). */
 export function makeWeather(renderer, { size = 1024, seed = 17.3 } = {}) {
   const rt = new THREE.WebGLRenderTarget(size, size, { type: THREE.UnsignedByteType, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping,
     minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false, generateMipmaps: false });
@@ -108,11 +109,27 @@ export function makeWeather(renderer, { size = 1024, seed = 17.3 } = {}) {
   quad.frustumCulled = false;
   const scene = new THREE.Scene(); scene.add(quad);
   const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  const prev = renderer.getRenderTarget();
-  renderer.setRenderTarget(rt); renderer.render(scene, cam); renderer.setRenderTarget(prev);
   const px = new Uint8Array(size * size * 4);
-  renderer.readRenderTargetPixels(rt, 0, 0, size, size, px);
-  quad.geometry.dispose(); quad.material.dispose();
+  // (the map drawn once its program is made, in the background beside the first view's (walk.js prime, `ready`): drawn
+  // at once, it had held the page while the card's compiler made its program - 0.4 to 2.6 s at the start of a first
+  // visit, before any of the first view's programs was even asked for (hwemu, 29 Nov 2026))
+  // (and read back without waiting on the card where it can be: read at once, the page waited for the map to be drawn,
+  // 0.7 s of a first visit on a fast desktop)
+  const draw = () => {
+    const prev = renderer.getRenderTarget();
+    renderer.setRenderTarget(rt); renderer.render(scene, cam); renderer.setRenderTarget(prev);
+    const done = () => { quad.geometry.dispose(); quad.material.dispose(); };
+    if (renderer.readRenderTargetPixelsAsync) return renderer.readRenderTargetPixelsAsync(rt, 0, 0, size, size, px).then(done, done);
+    renderer.readRenderTargetPixels(rt, 0, 0, size, size, px); done();
+    return null;
+  };
+  let ready;
+  if (renderer.compileAsync) {
+    const prev = renderer.getRenderTarget();
+    renderer.setRenderTarget(rt);
+    try { ready = renderer.compileAsync(scene, cam, scene).then(draw, draw); } catch { ready = null; } finally { renderer.setRenderTarget(prev); }
+  }
+  if (!ready) ready = Promise.resolve(draw());
 
   const uniforms = {
     uWeather: { value: rt.texture }, uWeatherOff: { value: new THREE.Vector2() }, uTile: { value: TILE },
@@ -148,5 +165,5 @@ export function makeWeather(renderer, { size = 1024, seed = 17.3 } = {}) {
   // (29680.6, 1697.9) gave 0.022 with 36%. All three keep the deck over the camera (0.159, 0.113 and 0.072 of the sun
   // where the camera stands), so the day is the same day - only the distance changes. Still a brightening rather than a
   // beam: see clouds.js on uShaft for why.
-  return { texture: rt.texture, uniforms, at, sunAt, spell, start: new THREE.Vector2(33842.5, 35976.0), update(t) { uniforms.uWeatherOff.value.copy(DRIFT).multiplyScalar(t).add(this.start); } };
+  return { texture: rt.texture, uniforms, at, sunAt, spell, ready, start: new THREE.Vector2(33842.5, 35976.0), update(t) { uniforms.uWeatherOff.value.copy(DRIFT).multiplyScalar(t).add(this.start); } };
 }

@@ -16,8 +16,10 @@
 // was all the way up). The hand is ink on the page it lies on: moved freely with the mouse, it is never drawn past that
 // page's edges - off the page it goes under the edge, and farther off it is gone (19 Nov 2026: it had been drawn whole
 // out over the book's edge and the land). A click on a place carries the walker there under the walk's own loading
-// picture, in the look in force (walk.js travel); the book is lowered under it. Right click again lowers it. On a touch
-// screen a tap on the book raises it, a tap on a line chooses it, a tap off the book lowers it.
+// picture, in the look in force (walk.js travel); the book is lowered under it. Right click again lowers it. With it up
+// the wheel brings it nearer the eyes, toward the point of the page under the hand, or back out to where the spread just
+// fits (29 Nov 2026: the wheel had zoomed the view behind it). On a touch screen a tap on the book raises it, a tap on a
+// line chooses it, a tap off the book lowers it.
 import * as THREE from 'three';
 import { gltfLoader } from './gltf.js';
 import { unstyled } from './retro.js';
@@ -26,6 +28,7 @@ import { DEPTH, towardCamera } from './depthmode.js';
 import { loadFonts, drawPlaces, drawGraphics, PAGE, hit } from './bookpages.js';
 
 const RAISE = 0.45, LOWER = 0.40;                  // s: up to the face, back down
+const NEAR = 0.15;                                   // m: the nearest the wheel brings the book to the eyes
 const VERST = 1066.8;
 const ease = (t) => t * t * (3 - 2 * t);
 const TIP = [0.99, 0.056];                           // (the manicule's fingertip in its picture, from its top left)
@@ -47,7 +50,10 @@ export function makeBook(o) {
     bob: 0, swayY: 0, swayP: 0, lastYaw: null, lastPitch: null, shown: true, distAt: null,
     // (where on the paper the hand lies, in the book's own frame; whether it rides there - the held mouse - or stays
     // under a free mouse's own pointer; and where it stood on the screen at the last frame: ride, below)
-    anchor: null, ride: true, last: new THREE.Vector2(0.25, -0.15) };
+    anchor: null, ride: true, last: new THREE.Vector2(0.25, -0.15),
+    // (how near the wheel has brought it: the share of the distance it fits at that it is held at, and how far it has
+    // gone aside with it, in the eye's frame - now, and where it is going; and the distance it fits at: zoomBy, fitUp)
+    near: 1, nearGoal: 1, pan: new THREE.Vector2(), panGoal: new THREE.Vector2(), fit: 0 };
   const T = {};                                     // the pictures
   const P = {};                                     // the pages: canvases, textures, boxes
   let J = null, places = [], parts = {}, cursor = null, vignette = null, plate = null, env = null;
@@ -123,8 +129,9 @@ export function makeBook(o) {
     // the materials, by the parts' names (book_kit.py): the book's drawn as the full look draws them, the glove's as the
     // look draws everything (retro.js unstyled)
     // (wide: the book is held in the hands, so its whole surface is a few texels of the sun's pictures wide - a shadow
-    //  crossing the paper then arrives as a ramp, not as metre-scaled blocks stretched by the low sun)
-    const lit = (p) => receiveSun(new THREE.MeshStandardMaterial(p), s.U, { wide: true }), std = (p) => unstyled(lit(p));
+    //  crossing the paper then arrives as a ramp, not as metre-scaled blocks stretched by the low sun; dry: the rain
+    //  never wets the book or the glove that holds it - a wall's wet patches had shown on the pages as streaks)
+    const lit = (p) => receiveSun(new THREE.MeshStandardMaterial(p), s.U, { wide: true, dry: true }), std = (p) => unstyled(lit(p));
     const M = {
       leather: std({ map: T.morocco, normalMap: T.moroccoN, normalScale: new THREE.Vector2(0.8, 0.8), roughness: 0.46, color: '#ffffff' }),
       gilt: std({ color: '#e0b062', metalness: 1, roughness: 0.3, envMap: env, envMapIntensity: 1.1 }),
@@ -287,14 +294,18 @@ export function makeBook(o) {
     // 0.32 m)
     const B = s.base; if (!B) return;
     const tx = (B.x1 - B.x0) / 2, ty = (B.y0 - B.y1) / 2;
-    const d = Math.max(0.32, 0.262 / tx, 0.165 / ty);
-    POSE.up.p.set((B.x0 + B.x1) / 2 * d, (B.y0 + B.y1) / 2 * d + 0.004, -d);
+    const d = Math.max(0.32, 0.262 / tx, 0.165 / ty), y = (B.y0 + B.y1) / 2 * d + 0.004;
     // (a window taller than it is wide shows more under the book: then it goes lower, till the cuff's end is under
     // the window's foot)
+    let low = y;
     for (const c of cuff) {
       tmpC.copy(c).applyQuaternion(qU);
-      POSE.up.p.y = Math.min(POSE.up.p.y, B.y1 * (d - tmpC.z) - tmpC.y - 0.006);
+      low = Math.min(low, B.y1 * (d - tmpC.z) - tmpC.y - 0.006);
     }
+    // (and as near as the wheel has brought it - the whole of it nearer in proportion - and as far aside: zoomBy)
+    const k = st.near;
+    POSE.up.p.set((B.x0 + B.x1) / 2 * d * k + st.pan.x, low * k + st.pan.y, -d * k);
+    st.fit = d;
   }
   function place(dt) {
     const k = ease(st.up);
@@ -453,7 +464,13 @@ export function makeBook(o) {
      *  in pixels; and each page's edges in that frame, [x0, x1, z0, z1]: the tests of the hand) */
     screenOf(x, y, z) { const v = new THREE.Vector3(x, y, z).applyMatrix4(book.matrixWorld).project(cam), r = o.canvas.getBoundingClientRect(); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; },
     get pages() { return { l: rect.l, r: rect.r }; },
-    toggle() { if (!st.ready) return; st.goal = st.goal ? 0 : 1; if (st.goal) { st.cursor.set(0.25, -0.2); st.last.copy(st.cursor); st.anchor = null; drawRight(); } else if (cursor) cursor.visible = false; },
+    toggle() {
+      if (!st.ready) return;
+      st.goal = st.goal ? 0 : 1;
+      if (st.goal) { st.cursor.set(0.25, -0.2); st.last.copy(st.cursor); st.anchor = null; drawRight(); } else if (cursor) cursor.visible = false;
+      // (up or down, it goes back to where it fits: the next time it comes up, it comes up whole)
+      st.nearGoal = 1; st.panGoal.set(0, 0);
+    },
     raise() { if (st.goal !== 1) api.toggle(); },
     lower() { if (st.goal !== 0) api.toggle(); },
     /** the mouse moved while held (pixels): the cursor moves over the pages */
@@ -462,6 +479,22 @@ export function makeBook(o) {
       st.ride = true;
       const w = o.canvas.clientWidth || innerWidth, h = o.canvas.clientHeight || innerHeight;
       st.cursor.x = THREE.MathUtils.clamp(st.cursor.x + dx * 2 / w, -0.98, 0.98); st.cursor.y = THREE.MathUtils.clamp(st.cursor.y - dy * 2 / h, -0.98, 0.98);
+    },
+    /** the wheel turned while the book is up (pixels; toward the reader less than nothing): the book nearer the eyes -
+     *  down to NEAR - or back to where it fits, along the line from the eye through the point of the page under the hand,
+     *  so that point stays under it. Returns whether the book took it */
+    zoomBy(px) {
+      if (st.goal !== 1 || !s.base || !st.fit) return false;
+      const B = s.base, d = st.fit, k1 = st.nearGoal;
+      const k2 = THREE.MathUtils.clamp(k1 * Math.exp(px * 0.0018), Math.min(1, NEAR / d), 1);
+      if (k2 === k1) return true;
+      // (the hand's point on the screen, as a slope off the middle of the view)
+      const ax = B.x0 + (st.cursor.x + 1) / 2 * (B.x1 - B.x0) - (B.x0 + B.x1) / 2, ay = B.y1 + (st.cursor.y + 1) / 2 * (B.y0 - B.y1) - (B.y0 + B.y1) / 2;
+      st.panGoal.x = THREE.MathUtils.clamp(st.panGoal.x + (k2 - k1) * d * ax, -0.2, 0.2);
+      st.panGoal.y = THREE.MathUtils.clamp(st.panGoal.y + (k2 - k1) * d * ay, -0.12, 0.12);
+      if (k2 >= 1) st.panGoal.set(0, 0);
+      st.nearGoal = k2;
+      return true;
     },
     /** the cursor to a point of the window (a free mouse, a finger) */
     pointAt(cx, cy) {
@@ -509,6 +542,9 @@ export function makeBook(o) {
         const r = st.goal > st.up ? dt / RAISE : -dt / LOWER;
         st.up = THREE.MathUtils.clamp(st.up + r, 0, 1);
       }
+      // (the wheel's nearness eased in: a tenth of a second to come most of the way)
+      const e = 1 - Math.exp(-dt * 14);
+      st.near += (st.nearGoal - st.near) * e; st.pan.lerp(st.panGoal, e);
       // (the distances kept true while it is up: drawn again when the walker has gone 100 m)
       if (st.up >= 1 && st.distAt && Math.hypot(s.at.x - st.distAt.x, s.at.z - st.distAt.z) > 100) drawRight();
     },
