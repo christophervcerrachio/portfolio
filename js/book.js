@@ -22,6 +22,7 @@
 // line chooses it, a tap off the book lowers it.
 import * as THREE from 'three';
 import { gltfLoader } from './gltf.js';
+import { ready as picturesReady } from './pictures.js';
 import { unstyled } from './retro.js';
 import { receiveSun } from './backdrops/sunshadow.js';
 import { DEPTH, towardCamera } from './depthmode.js';
@@ -448,6 +449,8 @@ export function makeBook(o) {
       } catch (e) { console.warn('[book] programs', e); } finally { renderer.setRenderTarget(was); }
       try { await made; } catch (e) { console.warn('[book] programs', e); }
       for (const o of shown) o.visible = false;
+      // (its pictures decoded, should their decoded copies have been let go meanwhile - the book in late: pictures.js)
+      try { await picturesReady(scene); } catch { /* (sent as they are) */ }
       const seen = new Set();
       const up = (t) => { if (t?.isTexture && t.image && !seen.has(t)) { seen.add(t); renderer.initTexture(t); } };
       fullReads(renderer, () => {

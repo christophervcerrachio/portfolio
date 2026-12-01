@@ -47,15 +47,23 @@ export async function capBitmap(tex) {
   const im = tex?.image;
   if (!im || !(CAP < Infinity)) return tex;
   if (typeof ImageBitmap === 'undefined' || !(im instanceof ImageBitmap) || typeof createImageBitmap !== 'function') return capImage(tex);
-  const to = sizeFor(im.width, im.height);
-  if (!to) return tex;
-  try {
-    const small = await createImageBitmap(im, { resizeWidth: to[0], resizeHeight: to[1], resizeQuality: 'medium', premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
-    // (a browser that does not know the resize options gives the picture back as large as it was: kept, then)
-    if (small.width <= to[0] && small.height <= to[1]) { tex.image = small; tex.needsUpdate = true; im.close?.(); }
-    else small.close?.();
-  } catch { /* (kept as it came) */ }
+  const small = await capped(im);
+  if (small !== im) { tex.image = small; tex.needsUpdate = true; }
   return tex;
+}
+
+/** A bitmap no larger than the cap: drawn down as capBitmap draws a texture's (the large one let go), or the same one.
+ *  (pictures.js decodes a picture again through it: the same bitmap as at first, to the pixel.) */
+export async function capped(bmp) {
+  const to = bmp && CAP < Infinity ? sizeFor(bmp.width, bmp.height) : null;
+  if (!to) return bmp;
+  try {
+    const small = await createImageBitmap(bmp, { resizeWidth: to[0], resizeHeight: to[1], resizeQuality: 'medium', premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+    // (a browser that does not know the resize options gives the picture back as large as it was: kept, then)
+    if (small.width <= to[0] && small.height <= to[1]) { bmp.close?.(); return small; }
+    small.close?.();
+  } catch { /* (kept as it came) */ }
+  return bmp;
 }
 
 // ---- a picture file as a texture, decoded off the page's own thread

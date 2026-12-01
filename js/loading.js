@@ -18,6 +18,13 @@
 //     the picture stays, everything risen, with no words. A second call returns the same picture (its style updated).
 //   makeLoading(el, opts): a picture of its own, the same in every way - a place chosen in the book is travelled to
 //     under one (walk.js travel), told how far the place has come in (progress, 0 to 1).
+//   carry(): the picture as it stands, kept for a moment (sessionStorage career-load-carry) when the page is about to
+//     be loaded again by the walk itself - less of the world for a machine too slow for it (walk.js), a script that
+//     did not come (index.html), the graphics card back after it was lost. The next page sets it up as it was before
+//     its first paint (index.html) and goes on from there: what was up stands in its place, the bar where it was and
+//     running on over what is left of it, the same words, the sky, the mist and the words' breathing where they had
+//     come to. (1 Dec 2026: on a laptop the walk had loaded itself again twice under the picture, which had started
+//     over each time - its land and its things rising again from nothing, the bar from its start.)
 
 // (how far the load has come at each of the walk's stages: walk.js tl(), countryside.js load())
 const STEPS = [
@@ -35,26 +42,40 @@ const RES = { full: 'full', xbox360: 'full', gamecube: '480', dreamcast: '480', 
 const RISE = 900, SHOW_IN = 450, HOLD = 250, FADE = 1000;
 
 let C = null;
+// (where carry() keeps the picture for the next page: index.html reads it, before the first paint)
+const CARRY = 'career-load-carry';
 
 /** Start the loading picture in `el` (or return the one already started). */
 export function startLoading(el, opts = {}) {
   if (C) { C.update(opts); return C; }
   if (!el) return null;
-  C = make(el, opts);
+  // (the page's own picture only: one the page before left, set up again by index.html - never a travel's)
+  const carried = window.__walkLoadCarry ?? null;
+  window.__walkLoadCarry = null;
+  C = make(el, { ...opts, carried });
+  // (index.html's own loading again - a script that did not come - carries it on too)
+  window.__walkLoadCarryNow = () => C?.carry();
   return C;
 }
 
 /** A loading picture of its own in `el`, apart from the page's first (a place travelled to). */
-export function makeLoading(el, opts = {}) { return el ? make(el, opts) : null; }
+export function makeLoading(el, opts = {}) { return el ? make(el, { ...opts, carried: null }) : null; }
 
-function make(el, { style = 'full', still = false, idle = false, base = '' }) {
+function make(el, { style = 'full', still = false, idle = false, base = '', carried = null }) {
   const dir = base + 'assets/load/';
   const reduce = (() => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } })();
   const words = el.querySelector('.walk-load-words'), bar = el.querySelector('.walk-load-bar i');
   let frieze = null, atlasIn = false, gone = false, doneAt = 0, goneAt = 0, lastRise = 0, timer = 0;
+  // (a picture carried on from the page before: its look, where its bar stood, and when its motion began, the clock's
+  // time - the page before's own first moment, or the one before that)
+  if (carried?.style) style = carried.style;
+  const from0 = carried ? Math.min(0.99, Math.max(0, +carried.shown || 0)) : 0;
+  const born = carried?.t0 ?? Date.now() - performance.now();
+  // (the load's own progress drawn on what is left of the bar: a carried picture's bar runs on from where it stood)
+  const onBar = (q) => from0 + (1 - from0) * q;
   // (before the walk's first word - its code still coming in - the picture creeps toward the models' stage, so the
   // first things rise while the page is still only reading files)
-  let reached = 0, next = STEP.get('scene load: models'), since = performance.now(), shown = 0;
+  let reached = 0, next = STEP.get('scene load: models'), since = performance.now(), shown = from0;
   const waiting = [];
 
   const api = {
@@ -109,6 +130,24 @@ function make(el, { style = 'full', still = false, idle = false, base = '' }) {
       if (o.style && o.style !== style) { style = o.style; el.dataset.style = style; dress(); }
       if (o.still) remove();
     },
+    /** The picture as it stands, for the page about to be loaded again (index.html sets it up before that page's
+     *  first paint). */
+    carry() {
+      if (gone || doneAt) return;
+      try {
+        // (the bar as it is drawn, which follows `shown` a little behind - so the next page's starts where this one's
+        // stands, not ahead of it)
+        const m = bar ? getComputedStyle(bar).transform.match(/matrix\(([^,]+)/) : null;
+        const drawn = m ? Math.min(shown, +m[1]) : shown;
+        sessionStorage.setItem(CARRY, JSON.stringify({
+          at: Date.now(), t0: born, shown: +drawn.toFixed(4), words: words?.textContent ?? '', style,
+          pieces: [...el.querySelectorAll('.walk-load-piece')].map((d) => ({
+            name: d.dataset.name, layer: d.closest('.walk-load-layer')?.dataset.layer, css: d.style.cssText,
+            up: d.classList.contains('is-up'),
+          })),
+        }));
+      } catch { /* (no storage: the next page's picture starts as ever) */ }
+    },
   };
 
   function remove() {
@@ -121,9 +160,15 @@ function make(el, { style = 'full', still = false, idle = false, base = '' }) {
   if (reduce) el.classList.add('is-calm');
   if (idle) { el.classList.add('is-idle'); if (words) words.parentElement.hidden = true; }
 
-  // ---- the land: each layer's hills and woods, rising first, far to near, once its picture is in
+  // (a carried picture was set up as it stood, its motion stilled for its first paint - index.html is-placing: from
+  // here on what rises rises as ever)
+  if (carried) requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove('is-placing')));
+
+  // ---- the land: each layer's hills and woods, rising first, far to near, once its picture is in (a carried
+  // picture's already up)
   const lands = [...el.querySelectorAll('.walk-load-land')];
   lands.forEach((land, k) => {
+    if (carried) { land.classList.add('is-up'); return; }
     const url = getComputedStyle(land).backgroundImage.match(/url\("?([^")]+)"?\)/)?.[1];
     const up = () => setTimeout(() => land.classList.add('is-up'), idle ? 0 : 120 + k * 380);
     if (!url) { up(); return; }
@@ -136,12 +181,18 @@ function make(el, { style = 'full', still = false, idle = false, base = '' }) {
     if (!f || gone) return;
     frieze = f;
     const rises = Object.fromEntries([...el.querySelectorAll('.walk-load-layer')].map((l) => [l.dataset.layer, l.querySelector('.walk-load-rise')]));
+    // (a carried picture's things are there already, each where the page before left it, up or still to rise)
+    const kept = new Map(carried ? [...el.querySelectorAll('.walk-load-piece')].map((d) => [d.dataset.name, d]) : []);
     for (const p of [...f.pieces].sort((a, b) => a.at - b.at)) {
-      const d = document.createElement('div');
-      d.className = 'walk-load-piece';
+      let d = kept.get(p.name);
+      if (!d) {
+        d = document.createElement('div');
+        d.className = 'walk-load-piece';
+        d.dataset.name = p.name;
+        rises[p.layer]?.appendChild(d);
+      }
       p.el = d;
-      rises[p.layer]?.appendChild(d);
-      waiting.push(p);
+      if (!d.classList.contains('is-up')) waiting.push(p);
     }
     dress();
     if (idle) { for (const p of waiting.splice(0)) p.el.classList.add('is-up'); }
@@ -171,7 +222,7 @@ function make(el, { style = 'full', still = false, idle = false, base = '' }) {
     if (gone) return;
     const now = performance.now();
     const creep = reached + (next - reached) * 0.85 * (1 - Math.exp(-(now - since) / 4000));
-    shown = doneAt ? 1 : Math.max(shown, creep);
+    shown = doneAt ? 1 : Math.max(shown, onBar(creep));
     if (bar) bar.style.transform = `scaleX(${shown.toFixed(4)})`;
     // (one thing at a time, its turn come, a little apart; once the walk is in, what has not risen stays down: the
     // picture fades as it stands, rather than everything left bursting up as it goes)

@@ -8,6 +8,7 @@ import { placeCopies } from '../backdrops/models.js';
 import { unforced } from '../retro.js';
 import { span, timed } from '../loadreport.js';
 import { compileView, compileShadow } from './arrive.js';
+import { ready as picturesReady } from '../pictures.js';
 
 // (the full copies out to 220 m, the light ones out to 900 m)
 // (the impostors out to 1800 m, and the land's raised crowns only past that: the crowns had sunk between 1000 and 820 m
@@ -370,7 +371,10 @@ export function buildWoods(world, models, U, { far, near, mid, ladder } = {}) {
     const hold = new THREE.Group(); hold.name = 'woods-coming-' + k;
     timed('woods: a kind made', () => makeSet(k, hold));
     hold.updateMatrixWorld(true);
-    Promise.all([compileView(hold), compileShadow(hold), compileBake(k)]).catch(() => {}).then(() => {
+    // (and its pictures decoded, should their decoded copies have been let go: its far picture is drawn from them at
+    // once, and its trees sent up with them - pictures.js)
+    const made = [compileView(hold), compileShadow(hold), compileBake(k), picturesReady(hold, { pixels: true })];
+    Promise.all(made).catch(() => {}).then(() => {
       for (const o of [...hold.children]) group.add(o);
       kinds.push(k); allKinds.push(k);
       lists[k] = BANDS.map(() => []); behind[k] = BANDS.map(() => []);

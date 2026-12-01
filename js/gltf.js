@@ -8,9 +8,13 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { LoaderUtils } from 'three';
 import { MeshoptDecoder } from '../vendor/meshopt/meshopt_decoder.mjs';
 import { capBitmap } from './texcap.js';
+import { keep } from './pictures.js';
 import { span, timed } from './loadreport.js';
 
 const SHARED = new Map();                 // the picture's full address -> the first model's promise of its texture
+// (how three's model loader decodes a picture - its ImageBitmapLoader: the alpha not multiplied in, the colours not
+// converted - and so how pictures.js decodes one again, once its decoded copy has been let go: the same to the pixel)
+const DECODE = { premultiplyAlpha: 'none', colorSpaceConversion: 'none' };
 
 class SharedPictures {
   constructor(parser) {
@@ -19,13 +23,28 @@ class SharedPictures {
     parser.loadImageSource = (i, loader) => {
       const def = parser.json.images?.[i];
       if (parser.sourceCache[i] !== undefined) return own(i, loader);
-      // (a picture inside the model itself: the model's own, capped as the shared ones are)
-      if (!def?.uri || def.uri.startsWith('data:')) { const q = own(i, loader).then(capBitmap); parser.sourceCache[i] = q; return q; }
+      // (a picture inside the model itself: the model's own, capped as the shared ones are - and its bytes kept, the
+      // file's own few MB, so its decoded copy can be let go and decoded again from them: pictures.js)
+      if (!def?.uri || def.uri.startsWith('data:')) {
+        const bytes = def?.bufferView === undefined ? null : parser.getDependency('bufferView', def.bufferView)
+          .then((bv) => new Blob([bv], { type: def.mimeType })).catch(() => null);
+        const q = own(i, loader).then(capBitmap).then(async (t) => {
+          const b = bytes ? await bytes : null;
+          if (b) keep(t, { bytes: b, opts: DECODE, cap: true });
+          else if (def?.uri) keep(t, { url: def.uri, opts: DECODE, cap: true });
+          return t;
+        });
+        parser.sourceCache[i] = q; return q;
+      }
       const url = LoaderUtils.resolveURL(def.uri, parser.options.path);
       let p = SHARED.get(url);
       // (the capped promise is the one every later asker waits on, the parser's own cache included: none of them sees
       // the picture before it is its final size)
-      if (!p) { p = own(i, loader).then(capBitmap); parser.sourceCache[i] = p; SHARED.set(url, p); p.catch(() => SHARED.delete(url)); return p; }
+      // (and its decoded copy let go once the card has it, or nothing has sent it up a while: pictures.js)
+      if (!p) {
+        p = own(i, loader).then(capBitmap).then((t) => keep(t, { url, opts: DECODE, cap: true }));
+        parser.sourceCache[i] = p; SHARED.set(url, p); p.catch(() => SHARED.delete(url)); return p;
+      }
       const mine = p.then((t) => t.clone());
       parser.sourceCache[i] = mine;
       return mine;

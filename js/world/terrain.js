@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { WAYS_GLSL } from './paths.js';
 import { WIND_GLSL } from '../backdrops/wind-glsl.js';
 import { hash12, fineTable } from './finehash.js';
+import { keep } from '../pictures.js';
 
 export const CLIP = { n: 96, s0: 1, levels: 13, nearLevels: 8 };   // cells a side, the finest spacing (m), rings, rings drawn near
 
@@ -215,6 +216,11 @@ export async function loadWorld(base, { renderer, island } = {}) {
     const t = tex[k];
     t.magFilter = t.minFilter = THREE.LinearFilter; t.generateMipmaps = false; t.flipY = false;
     t.premultiplyAlpha = false; t.colorSpace = THREE.NoColorSpace; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.needsUpdate = true;
+  }
+  // (the three maps' decoded copies, 49 MB each, let go once the card has them - read here on the processor already:
+  // pictures.js; decoded again from their files, as pixels() decodes them, should anything ask for them again)
+  for (const [k, f] of [['coverA', 'cover-a.png'], ['coverB', 'cover-b.png'], ['flow', 'flow.png']]) {
+    keep(tex[k], { url: dir + f, opts: { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }, cap: false });
   }
   const uniforms = {
     uH: { value: tex.height }, uCore: { value: new THREE.Vector4(C.x0, C.z0, C.span, C.px) }, uCircle: { value: new THREE.Vector4(CI.x, CI.z, CI.r, RIM) },

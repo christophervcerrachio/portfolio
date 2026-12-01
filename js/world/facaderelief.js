@@ -222,6 +222,30 @@ export function buildFacadeRelief(U, { base = '', cities = ['spb', 'moscow'], ma
     return MOULD;
   };
   const MOULD_TILE = 0.5, MOULD_MEAN = 0.75;              // (m the tile covers; its mean, linear: the paint divided by it)
+  // (a model drawn as copies (a window's casing): its triangles once, in its own metres - the stucco's coordinates by
+  // them as fit() lays a fitting's, in the shade of its hollows (white where it has none) for each copy's paint to
+  // colour; kept with the model, every tile's copies drawing it)
+  const instGeo = (parts) => {
+    if (parts.geo) return parts.geo;
+    const P = [], N = [], Uv = [], C = [];
+    for (const pt of parts) {
+      const { p: fp, n: fn, c: fc } = pt;
+      for (let i = 0; i < fp.length; i += 3) {
+        P.push(fp[i], fp[i + 1], fp[i + 2]); N.push(fn[i], fn[i + 1], fn[i + 2]);
+        if (fc) C.push(fc[i], fc[i + 1], fc[i + 2]); else C.push(1, 1, 1);
+        const ax_ = Math.abs(fn[i]), ay_ = Math.abs(fn[i + 1]), az_ = Math.abs(fn[i + 2]);
+        const U_ = az_ >= ax_ && az_ >= ay_ ? [fp[i], fp[i + 1]] : ay_ >= ax_ ? [fp[i], fp[i + 2]] : [fp[i + 2], fp[i + 1]];
+        Uv.push(U_[0] / MOULD_TILE, U_[1] / MOULD_TILE);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(Uv, 2));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
+    geo.computeBoundingSphere();
+    return (parts.geo = geo);
+  };
   const PIX = {}, FIXIMG = {};
   const pixOf = (name) => {
     if (PIX[name] !== undefined) return PIX[name];
@@ -354,8 +378,14 @@ export function buildFacadeRelief(U, { base = '', cities = ['spb', 'moscow'], ma
       const uv = geo.attributes.uv, nm = o.parent?.isMesh ? o.parent.name : o.name.replace(/_\d+$/, '');
       const mn = o.material.name, pm = /paint-([0-9a-f]{6})/.exec(mn);
       const kind = pm ? 'paint:' + pm[1] : /darkglass/.test(mn) ? 'dglass' : /iron/.test(mn) ? 'iron' : /glass/.test(mn) ? 'glass' : /brass/.test(mn) ? 'brass' : /wall/.test(mn) ? 'wall' : 'fix';
-      (F[nm] ??= []).push({ p: geo.attributes.position.array, n: geo.attributes.normal.array, u: uv ? uv.array : new Float32Array(geo.attributes.position.count * 2), kind });
+      // (c: the shade of a model's hollows, where it has it (COLOR_0 - a window's casing), its corners' grey)
+      const col = geo.attributes.color; let c = null;
+      if (col) { c = new Float32Array(col.count * 3); for (let i = 0; i < col.count; i++) { c[3 * i] = col.getX(i); c[3 * i + 1] = col.getY(i); c[3 * i + 2] = col.getZ(i); } }
+      (F[nm] ??= []).push({ p: geo.attributes.position.array, n: geo.attributes.normal.array, u: uv ? uv.array : new Float32Array(geo.attributes.position.count * 2), kind, c });
     });
+    // (a window's casing, its mouldings round the frame the walk lays (fittings_blender.py casing()): one model round
+    // every window of its kind on every house of the front - drawn as copies of it, fit() below)
+    for (const nm in F) if (/^casing-/.test(nm) && F[nm].every((pt) => pt.kind === 'fix')) F[nm].inst = key + '/' + nm;
     FITS[key] = F;
     // (the front's picture before its fittings were painted out: the paint of each fitting's faces read from it)
     if (Object.values(F).some((l) => l.some((pt) => pt.kind === 'fix'))) {
@@ -432,7 +462,7 @@ export function buildFacadeRelief(U, { base = '', cities = ['spb', 'moscow'], ma
   // time: below)
   function* buildSteps(T, walls) {
     // per front material: positions, normals, uvs
-    const acc = new Map(); const boxes = [];
+    const acc = new Map(); const boxes = []; const insts = [];
     const get = (name, ck, cell = CELL) => { const k = name + '|' + ck; let a = acc.get(k); if (!a) acc.set(k, (a = { name, ck, cell, p: new Floats(), n: new Floats(), u: new Floats(), c: new Floats(), k: new Floats() })); return a; };
     // (the windows' frames are not built for an older machine's picture of 240 lines: its windows are the picture's own,
     // no holes - interiors.js)
@@ -542,20 +572,32 @@ export function buildFacadeRelief(U, { base = '', cities = ['spb', 'moscow'], ma
         const rw = ref ? ref[2] - ref[0] : fx1 - fx0, rh = ref ? ref[3] - ref[1] : fy1 - fy0;
         const f0 = S(fx0), sx = (S(fx1) - f0) / (rw * fb.mx), f1 = Z(fy1), sy = (Z(fy0) - f1) / (rh * fb.my);
         const mid = V((f0 + S(fx1)) / 2, f1, 0), ckF = Math.floor(mid[0] / CELL) + ',' + Math.floor(mid[2] / CELL);
+        // (each triangle's paint, read once a front: the picture's where its face is)
+        const colsOf = (pt) => ((pt.cols ??= {})[fname] ??= (() => {
+          const { p: fp, u: fu } = pt, out = [];
+          for (let t = 0; t < fp.length / 9; t++) {
+            const us = [fu[t * 6], fu[t * 6 + 2], fu[t * 6 + 4]], vs = [fu[t * 6 + 1], fu[t * 6 + 3], fu[t * 6 + 5]];
+            const c = paintAt(fname + '#fix', H, [Math.min(...us) * 1024 - 1, Math.min(...vs) * H - 1, Math.max(...us) * 1024 + 1, Math.max(...vs) * H + 1]) ?? [1, 1, 1];
+            out.push(c);
+          }
+          return out;
+        })());
+        if (parts.inst && pixOf(fname + '#fix')) {
+          // (a window's casing: a copy of its model, set by a matrix - along the wall stretched as the picture is, up
+          // with the band, out as built - in the paint its triangles read, their middle one: the frame is one paint. By
+          // FCELL m near the camera, where its mouldings - a few cm deep, a pixel at 60 m - show; made as a copy, the
+          // casings round a tile's windows had been some 75,000 triangles of their own, 10 MB and more on the card)
+          const cs = parts.flatMap(colsOf).slice().sort((a, b) => a[0] + a[1] + a[2] - b[0] - b[1] - b[2]);
+          insts.push({ parts, ck: Math.floor(mid[0] / FCELL) + ',' + Math.floor(mid[2] / FCELL), c: cs[cs.length >> 1] ?? [1, 1, 1],
+            e: [tx * sx, 0, nx, ax + tx * f0 + nx * o0, 0, sy, 0, f1, tz * sx, 0, nz, az + tz * f0 + nz * o0, 0, 0, 0, 1] });
+          return;
+        }
         for (const pt of parts) {
           if (pt.kind === 'fix' && pixOf(fname + '#fix')) {
             // (a stone or stucco fitting - a pediment, a slab, a plaque: the moulding's stucco by its own metres, each
             // triangle in the paint the picture shows where its face is)
             const { p: fp, n: fn, u: fu } = pt, AFm = get('fit-mould', ckF); AFm.mat ??= mouldMat();
-            const cols = ((pt.cols ??= {})[fname] ??= (() => {
-              const out = [];
-              for (let t = 0; t < fp.length / 9; t++) {
-                const us = [fu[t * 6], fu[t * 6 + 2], fu[t * 6 + 4]], vs = [fu[t * 6 + 1], fu[t * 6 + 3], fu[t * 6 + 5]];
-                const c = paintAt(fname + '#fix', H, [Math.min(...us) * 1024 - 1, Math.min(...vs) * H - 1, Math.max(...us) * 1024 + 1, Math.max(...vs) * H + 1]) ?? [1, 1, 1];
-                out.push(c);
-              }
-              return out;
-            })());
+            const cols = colsOf(pt);
             for (let i = 0; i < fp.length; i += 3) {
               const s_ = f0 + fp[i] * sx, h_ = f1 + fp[i + 1] * sy, o_ = o0 + fp[i + 2];
               AFm.p.push(ax + tx * s_ + nx * o_, h_, az + tz * s_ + nz * o_);
@@ -1139,6 +1181,23 @@ export function buildFacadeRelief(U, { base = '', cities = ['spb', 'moscow'], ma
       const [ci, cj] = a.ck.split(',').map(Number);
       g.userData.cells.push({ m, x: (ci + 0.5) * a.cell, z: (cj + 0.5) * a.cell, near: a.cell === FCELL });
       g.add(m);
+    }
+    // the windows' casings: one instanced mesh a model a cell, the model's triangles once - in its own metres, the
+    // mouldings' stucco by them, white for each copy's paint to colour (instanceColor)
+    if (insts.length) {
+      const byKey = new Map();
+      for (const it of insts) { const k = it.parts.inst + '|' + it.ck; let l = byKey.get(k); if (!l) byKey.set(k, (l = [])); l.push(it); }
+      const m4 = new THREE.Matrix4(), cl = new THREE.Color();
+      for (const list of byKey.values()) {
+        yield;
+        const im = new THREE.InstancedMesh(instGeo(list[0].parts), mouldMat(), list.length);
+        list.forEach((it, i) => { im.setMatrixAt(i, m4.set(...it.e)); im.setColorAt(i, cl.setRGB(it.c[0], it.c[1], it.c[2])); });
+        im.instanceMatrix.needsUpdate = true; im.instanceColor.needsUpdate = true; im.computeBoundingSphere(); im.matrixAutoUpdate = false;
+        im.name = 'relief.casing'; im.userData.noCastFar = true;
+        const [ci, cj] = list[0].ck.split(',').map(Number);
+        g.userData.cells.push({ m: im, x: (ci + 0.5) * FCELL, z: (cj + 0.5) * FCELL, near: true });
+        g.add(im);
+      }
     }
     // the window boxes: copies of the two models (prop-window-box-0/1.glb, Blender with ComfyUI's flowers), each cell's
     // its own instanced meshes so they show and hide with the cell's relief

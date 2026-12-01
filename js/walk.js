@@ -13,6 +13,7 @@
 // reads the pose and __walk.goTo(pose) returns to it.
 import { chooseTier, rememberTier, step, settingsOf, cutFor, LOWEST, LAST, STYLES } from './hardware.js';
 import { setTextureCap } from './texcap.js';
+import { watch as watchPictures, state as pictureState } from './pictures.js';
 import { useStyle } from './retro.js';
 import { initDepth } from './depthmode.js';
 import * as THREE from 'three';
@@ -58,6 +59,8 @@ export async function initWalk(container, opts = {}) {
   container.appendChild(canvas);
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', reverseDepthBuffer: true });
   initDepth(renderer);                                     // (the depth even to the horizon: depthmode.js)
+  // (the pictures' decoded copies let go once the card has them, from the moment the walk opens: pictures.js)
+  const pictures = watchPictures(renderer);
   // (the machine's graphics settings: its chip, cores, memory and screen place it in a tier, which the first frames
   // check and the frame time keeps adjusting - hardware.js)
   // (?tune={"blocksMerge":0,...}: the tier's settings tried otherwise, for measuring them - a test's, never a visitor's)
@@ -106,7 +109,11 @@ export async function initWalk(container, opts = {}) {
   });
   canvas.addEventListener('webglcontextrestored', () => {
     console.warn('[webgl] the graphics context came back: the walk begins again');
-    setTimeout(() => location.reload(), 900);
+    // (a loading picture still up is carried on to the page loaded again - loading.js carry)
+    setTimeout(() => {
+      try { if (veilUp) loading?.carry?.(); } catch { /* (not made yet) */ }
+      location.reload();
+    }, 900);
   });
   // (a 360's picture finished with the film-like curve of its years - retro.js tone - the rest with the neutral one)
   renderer.toneMapping = retro?.tone === 'filmic' ? THREE.ACESFilmicToneMapping : THREE.NeutralToneMapping;
@@ -242,6 +249,9 @@ export async function initWalk(container, opts = {}) {
           rememberTier({ ...gfxInfo, cut: to, why: `measured ${Math.round(med)} ms a frame at the lowest resolution` });
           console.info('[gfx]', Math.round(med), 'ms a frame at the lowest resolution - loading again with the world of', to);
           loading?.say('Adjusting the graphics to this computer…');
+          // (the loading picture carried on to the page loaded again, as it stands: nothing in it starts over -
+          // loading.js carry)
+          loading?.carry?.();
           location.reload(); return;
         }
         // (a world cut below the full one, and frames to spare: the next visit a step more of it, so a machine that was
@@ -290,6 +300,7 @@ export async function initWalk(container, opts = {}) {
     {
         veilUp = false; tl('veil lifted'); held.clear(); opened = true; openedAt = now;
         open();
+        pictures.start();
         // (a first visit's cities asked for once the places round the walker are in, so that what he sees first comes
         // first: asked for together, the cities' 190 MB and the places' models had shared the line)
         if (!citiesAsked) (s.restNear ?? Promise.resolve()).then(askCities, askCities);
@@ -1076,6 +1087,8 @@ export async function initWalk(container, opts = {}) {
     //  asking for one arrival far off, to see whether a travel waits for it - the whole point of backlog item 3)
     stats, arrive, get nearWaiting() { return nearWaiting(); }, get travelUp() { return travelUp; },
     get book() { return book; },
+    // (the pictures' decoded copies: how many kept, let go, decoded again, and asked for while let go - pictures.js)
+    get pictures() { return pictureState(); },
     get controls() { return controls; },
     // (for tests: what the walker's next step falls on, as footsteps.js is told it)
     get underfoot() { return underfoot(); } };

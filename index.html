@@ -101,6 +101,14 @@
     /* (with less motion asked for, the sky stays and nothing rises; the mist's slow drift, the bar's gleam and the words'
        breathing go on even so: they are what says the walk is loading, small and slow) */
     @media (prefers-reduced-motion: reduce) { .walk-load-sky { animation: none; } .walk-load-land, .walk-load-piece { transition: none; } }
+    /* (a page the walk has loaded again itself goes on with the picture as the page before left it - js/loading.js
+       carry(): what was up stands in its place from the first paint, nothing rising to it, the bar where it stood;
+       the sky, the mist, the bar's gleam and the words' breathing where they had come to, by the time since the first
+       page's picture began, --carry-t) */
+    .walk-load.is-placing .walk-load-land, .walk-load.is-placing .walk-load-piece,
+    .walk-load.is-placing .walk-load-bar i { transition: none; }
+    .walk-load-sky, .walk-load-mist::before, .walk-load-words,
+    .walk-load-bar::after { animation-delay: var(--carry-t, 0s); }
     .walk-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; opacity: 0;
       transition: opacity 0.9s ease; outline: none; touch-action: none; }
     .walk.is-live .walk-canvas { opacity: 1; }
@@ -158,6 +166,36 @@
       //  there is none to choose - the machine's class, which hardware.js reads off its own parts, decides the drawing,
       //  and the picture the walk opens under is the same one on every machine.)
       window.__walkLoadHTML = document.querySelector('.walk-load').outerHTML;
+      // (a page the walk has loaded again itself - less of the world for a machine too slow for it (walk.js), a script
+      //  that did not come (below), the graphics card back after it was lost - goes on with the picture as the page
+      //  before left it, set up here before the first paint; js/loading.js carries it on from there)
+      try {
+        const k = 'career-load-carry', c = JSON.parse(sessionStorage.getItem(k) || 'null');
+        if (c) sessionStorage.removeItem(k);
+        const nav = performance.getEntriesByType('navigation')[0];
+        if (c && Date.now() - c.at < 60000 && (!nav || nav.type === 'reload')) {
+          const el = document.querySelector('.walk-load');
+          el.classList.add('is-placing');
+          if (c.style) el.dataset.style = c.style;
+          el.style.setProperty('--carry-t', (-(Date.now() - c.t0) / 1000).toFixed(2) + 's');
+          for (const land of el.querySelectorAll('.walk-load-land')) land.classList.add('is-up');
+          el.querySelector('.walk-load-bar i').style.transform = 'scaleX(' + (+c.shown || 0) + ')';
+          if (c.words) el.querySelector('.walk-load-words').textContent = c.words;
+          const rises = {};
+          for (const l of el.querySelectorAll('.walk-load-layer')) {
+            rises[l.dataset.layer] = l.querySelector('.walk-load-rise');
+          }
+          for (const p of c.pieces || []) {
+            if (!rises[p.layer]) continue;
+            const d = document.createElement('div');
+            d.className = p.up ? 'walk-load-piece is-up' : 'walk-load-piece';
+            d.dataset.name = p.name;
+            d.style.cssText = p.css;
+            rises[p.layer].appendChild(d);
+          }
+          window.__walkLoadCarry = c;
+        }
+      } catch { /* (no storage: the picture starts as ever) */ }
     </script>
   </main>
   <script>
@@ -171,7 +209,9 @@
         if (seen.length >= 3) return false;
         sessionStorage.setItem(k, JSON.stringify([...seen, now]));
         console.warn('A script did not come (' + why + '): the page loads again.');
-        setTimeout(() => location.reload(), [3000, 10000, 25000][seen.length] * (0.8 + 0.4 * Math.random()));
+        // (the loading picture carried on to it as it stands - js/loading.js carry)
+        setTimeout(() => { try { window.__walkLoadCarryNow?.(); } catch { /* (none) */ } location.reload(); },
+          [3000, 10000, 25000][seen.length] * (0.8 + 0.4 * Math.random()));
         return true;
       } catch { return false; }
     };

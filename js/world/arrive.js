@@ -18,6 +18,8 @@
 // the scene's picture bound (compileView) or the sun's (compileShadow).
 import * as THREE from 'three';
 import { depthMode } from '../depthmode.js';
+import { open as pictureOpen, kept as pictureKept, wants as pictureWants, hold as pictureHold, sent as pictureSent }
+  from '../pictures.js';
 
 const A = {
   renderer: null, scene: null, cam: () => null, target: () => null, shadow: null,
@@ -228,6 +230,9 @@ const keyOf = (t) => t.source?.uuid ?? t.uuid;
 function pictureReady(t) {
   const im = t.image;
   if (!im) return false;
+  // (a picture whose decoded copy may have been let go once the card had it - pictures.js: ready once it is decoded
+  // again, or when the card has it already as this texture wants it)
+  if (pictureKept(t)) return pictureOpen(t);
   if (im.data) return true;
   if (typeof HTMLImageElement !== 'undefined' && im instanceof HTMLImageElement) return im.complete && im.naturalWidth > 0;
   return (im.width ?? 0) > 0;
@@ -263,13 +268,14 @@ function sendStrip(a, t) {
     t.source.dataReady = false;
     try { r.initTexture(t); } finally { t.source.dataReady = true; }
     a.upY = 0; upping.add(keyOf(t));
+    pictureHold(t, true);              // (kept decoded until its last strip is up: pictures.js)
   }
   const y1 = Math.min(h, a.upY + Math.max(16, Math.floor(STRIP / (w * 4)))), last = y1 >= h, mips = t.generateMipmaps;
   if (!last) t.generateMipmaps = false;
   try { r.copyTextureToTexture(t, t, sBox.set(sAt.set(0, a.upY), sTo.set(w, y1)), sAt); } finally { t.generateMipmaps = mips; }
   const b = w * (y1 - a.upY) * 4 * (mips ? 1.33 : 1);
   a.upY = last ? undefined : y1;
-  if (last) upping.delete(keyOf(t));
+  if (last) { upping.delete(keyOf(t)); pictureHold(t, false); pictureSent(t); }
   return b;
 }
 
@@ -474,7 +480,9 @@ export function pumpArrivals(pos, now = performance.now()) {
   for (const a of A.queue) {
     if (a.cancel?.()) {
       // (no longer wanted, with a picture part of the way up: that picture sent again, whole, when it is next used)
-      if (a.upY !== undefined && a.tex?.[0]) { upping.delete(keyOf(a.tex[0])); a.tex[0].needsUpdate = true; a.upY = undefined; }
+      if (a.upY !== undefined && a.tex?.[0]) {
+        upping.delete(keyOf(a.tex[0])); pictureHold(a.tex[0], false); a.tex[0].needsUpdate = true; a.upY = undefined;
+      }
       if (a.sendUp) standDown(a);
       a.stage = 9; a.res(); continue;
     }
@@ -493,13 +501,25 @@ export function pumpArrivals(pos, now = performance.now()) {
       continue;
     }
     if (a.stage === 2) {
-      a.tex ??= texturesOf(a.list).filter((t) => !A.sent.has(keyOf(t)));
+      // (a picture whose decoded copy is let go once the card has it - pictures.js - is looked at texture by texture,
+      // whatever went up of it before: each texture that would send it up when first drawn - new to the card, or with
+      // settings the card has no copy for - sends it up here, decoded again first should it have been let go)
+      if (!a.tex) {
+        a.tex = texturesOf(a.list).filter((t) => (pictureKept(t) ? pictureWants(t) : !A.sent.has(keyOf(t))));
+        // (those let go, decoded again all together, not one by one as the gate comes to each)
+        for (const t of a.tex) if (pictureKept(t)) pictureOpen(t);
+      }
       while (a.tex.length) {
         const t = a.tex[0];
         // (its file still coming: wait for it, ten seconds at most - by the clock, not by frames: at a few frames a
-        // second six hundred frames were minutes)
-        if (!pictureReady(t)) { if (now - (a.waitPic ??= now) < 10000) break; a.tex.shift(); continue; }
-        if (A.sent.has(keyOf(t))) { a.tex.shift(); continue; }
+        // second six hundred frames were minutes; a picture being decoded again - its file came long since - thirty)
+        if (!pictureReady(t)) {
+          if (now - (a.waitPic ??= now) < (pictureKept(t) ? 30000 : 10000)) break;
+          a.tex.shift(); continue;
+        }
+        // (a picture part of the way up, this piece's own: its strips go on)
+        const done = pictureKept(t) ? !pictureWants(t) : A.sent.has(keyOf(t));
+        if (a.upY === undefined && done) { a.tex.shift(); continue; }
         if (a.upY === undefined && upping.has(keyOf(t))) break;         // (another's, part of the way up: wait for it)
         if (a.upY === undefined && onCard(t)) { A.sent.add(keyOf(t)); a.tex.shift(); continue; }
         if (A.texAllow <= 0 || (tex > 0 && performance.now() - t0 > B.ms)) break;
@@ -508,7 +528,10 @@ export function pumpArrivals(pos, now = performance.now()) {
         try {
           if (inStrips(t)) { b = sendStrip(a, t); whole = a.upY === undefined; }
           else { b = pictureBytes(t); A.renderer.initTexture(t); }
-        } catch { a.upY = undefined; upping.delete(keyOf(t)); whole = true; /* (drawn as it can be, then) */ }
+        } catch {
+          if (a.upY !== undefined) pictureHold(t, false);
+          a.upY = undefined; upping.delete(keyOf(t)); whole = true; /* (drawn as it can be, then) */
+        }
         const du = performance.now() - u0;
         tex += b; A.texAllow -= b;
         lastPump.texMs += du;
