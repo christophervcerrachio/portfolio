@@ -13,7 +13,6 @@ import * as THREE from 'three';
 import { interiors } from './interiors.js';
 import { openingsOf } from './openings.js';
 import { arrive, inBulk, makingArrival } from './arrive.js';
-import { letGo } from './citytiles.js';
 import { gltfLoader } from '../gltf.js';
 import { timed } from '../loadreport.js';
 import { receiveSun } from '../backdrops/sunshadow.js';
@@ -21,58 +20,132 @@ import { styleNow } from '../retro.js';
 import { segments, layoutOf } from './facademods.js';
 
 const DIR = 'assets/world/cities/';
-// (a growing list of floats kept as 32-bit floats from the first - a tile's positions, normals, uvs and colours: a tile
-// of the centre's relief is millions of them, and kept as plain numbers they had been twice the memory, and copied
-// again into 32-bit floats for the card once the tile was done)
+// ---- the relief's blocks of numbers (1 Dec 2026)
+// A tile's positions, normals, uvs and colours are millions of numbers, written a corner at a time into lists - for
+// every material of every cell one of each. A list had grown by doubling, a new block twice the size with the old one
+// copied in and dropped: 5,095 MB of blocks made between the walk's start and the blue Moscow front for the 1,900 MB of
+// relief built (live v0.0.185, dev\world\heap186), the page's memory holding the dropped ones until the browser
+// collected them. Now a list grows in pieces, each twice the one before, none copied as the list grows; done, its
+// numbers are copied once into a block of their exact length and its pieces go back to a store, which the next list
+// takes its own from. The block goes back to the store too, once the card has its copy.
+// (the store: blocks kept by their size - a quarter of an octave apart - up to STORE_MAX bytes, and all of them let go
+// once nothing has been taken from it or given back for STORE_IDLE ms: the relief built, the store holds nothing)
+const STORE_MAX = 256 * 1048576, STORE_IDLE = 10000;
+const STORE = { bins: new Map(), bytes: 0, at: 0, made: 0 };
+/** the store's size for a block of `bytes`: the least of 4 KB x 2^(c/4), rounded up to 64 bytes, that holds them */
+function sizeFor(bytes) {
+  let c = Math.max(0, Math.floor(4 * Math.log2(Math.max(bytes, 4096) / 4096)) - 1), s;
+  while ((s = Math.ceil(4096 * 2 ** (c / 4) / 64) * 64) < bytes) c++;
+  return s;
+}
+/** a block of at least `bytes`, from the store - of its own size or up to two sizes larger - or made */
+function takeBlock(bytes) {
+  STORE.at = performance.now();
+  const s0 = sizeFor(bytes);
+  for (let s = s0, up = 0; up < 3; up++, s = sizeFor(s + 1)) {
+    const l = STORE.bins.get(s);
+    if (l?.length) { STORE.bytes -= s; return l.pop(); }
+  }
+  STORE.made += s0;
+  return new ArrayBuffer(s0);
+}
+function giveBlock(b) {
+  STORE.at = performance.now();
+  if (STORE.bytes + b.byteLength > STORE_MAX) return;
+  let l = STORE.bins.get(b.byteLength); if (!l) STORE.bins.set(b.byteLength, (l = []));
+  l.push(b); STORE.bytes += b.byteLength;
+}
+// (a block handed to the card back to the store once the card has its copy: nothing reads it again - as letGo,
+// citytiles.js)
+const BACK = function () { const v = this.array; this.array = null; if (v) giveBlock(v.buffer); };
+// (a list of floats in pieces of the store's, the first 1,024 floats and each after it twice the one before, up to
+// 4 MB: written as they come, never copied as the list grows. Read as it was - push, pushAll, take and `.a` after a
+// take, `.length` - each corner's numbers in one piece)
 // (22 Nov 2026: its values taken as they are passed, not gathered into a list first - a list a call, five or six calls
 // a corner, had been a good part of a tile's building - and a model's corners, thousands at a time, written straight
 // into it: take, below. The same numbers in the same places)
+const PIECE0 = 1024, PIECE_MAX = 1048576, NONE = new Float32Array(0);
 class Floats {
-  constructor() { this.a = new Float32Array(1024); this.length = 0; }
+  constructor() { this.ps = []; this.ns = []; this.a = NONE; this.at = 0; this.n0 = 0; }
+  /** its numbers so far (the pieces filled, and the one being filled) */
+  get length() { return this.n0 + this.at; }
+  /** the piece being filled, with room for m more at its end: the next begun if it has not */
+  room(m) {
+    if (this.ps.length) { this.ns.push(this.at); this.n0 += this.at; }
+    const a = new Float32Array(takeBlock(4 * Math.max(m, this.ps.length ? Math.min(PIECE_MAX, 2 * this.a.length) : PIECE0)));
+    this.ps.push(a); this.a = a; this.at = 0;
+    return a;
+  }
   push(a, b, c) {
-    const m = arguments.length; if (m === 0) return this.length;
-    const A = this.a.length < this.length + m ? this.grow(m) : this.a, i = this.length;
+    const m = arguments.length; if (m === 0) return;
+    const A = this.a.length - this.at >= m ? this.a : this.room(m), i = this.at;
     A[i] = a; if (m > 1) { A[i + 1] = b; if (m > 2) { A[i + 2] = c; for (let j = 3; j < m; j++) A[i + j] = arguments[j]; } }
-    return (this.length = i + m);
+    this.at = i + m;
   }
-  /** an array's values added at the end, in one copy */
+  /** an array's values added at the end, a piece's room at a time */
   pushAll(v) {
-    const A = this.a.length < this.length + v.length ? this.grow(v.length) : this.a;
-    A.set(v, this.length);
-    return (this.length += v.length);
+    for (let o = 0; o < v.length;) {
+      const A = this.a.length > this.at ? this.a : this.room(1), k = Math.min(v.length - o, A.length - this.at);
+      A.set(k === v.length ? v : v.subarray(o, o + k), this.at);
+      this.at += k; o += k;
+    }
   }
-  /** room for m more at the end: the index they start at, the caller writing them into `.a` (read after this call) */
+  /** room for m more at the end, in one piece and 0 until written: the index they start at, the caller writing them
+   *  into `.a` (read after this call) */
   take(m) {
-    if (this.a.length < this.length + m) this.grow(m);
-    const at = this.length; this.length += m; return at;
+    const A = this.a.length - this.at >= m ? this.a : this.room(m), at = this.at;
+    A.fill(0, at, at + m);
+    this.at = at + m;
+    return at;
   }
-  /** (the list made larger: twice its size, or as large as m more need) */
-  grow(m) {
-    const b = new Float32Array(Math.max(this.length + m, this.a.length * 2)); b.set(this.a);
-    return (this.a = b);
+  /** its pieces in order, each with how far it is filled: the list left empty, the pieces the caller's */
+  out() {
+    const ps = this.ps, ns = this.ns;
+    if (ps.length) ns.push(this.at);
+    this.ps = []; this.ns = []; this.a = NONE; this.at = 0; this.n0 = 0;
+    return [ps, ns];
   }
-  /** the floats as an attribute of `size` (its array the list's own: nothing copied) */
-  attr(size) { return new THREE.BufferAttribute(this.a.subarray(0, this.length), size); }
+  /** its pieces back to the store, unread */
+  drop() { for (const p of this.out()[0]) giveBlock(p.buffer); }
 }
 // (a piece's bounds - its box, and the sphere round the box's middle out to its farthest point - worked out as three.js
 // works them out, number for number, a slice of points at a time: worked out whole, a cell's ironwork - its balconies'
 // railings, some 700,000 points - had been the longest step of a tile's building)
+// (1 Dec 2026: each slice's loop a plain function of its own, the generator only stepping them - the browser makes a
+// generator's own loops fast late if at all: the bounds of six of the Kremlin's tiles had taken half a second, the most
+// of handing a tile's lists over)
 const SLICE = 3 * 100000;
-function* boundsOf(geo, P) {
-  const p = P.a, n = P.length, lo = new THREE.Vector3(Infinity, Infinity, Infinity), hi = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
-  for (let i = 0; i < n; i += 3) {
-    lo.x = Math.min(lo.x, p[i]); lo.y = Math.min(lo.y, p[i + 1]); lo.z = Math.min(lo.z, p[i + 2]);
-    hi.x = Math.max(hi.x, p[i]); hi.y = Math.max(hi.y, p[i + 1]); hi.z = Math.max(hi.z, p[i + 2]);
-    if ((i + 3) % SLICE === 0) yield;
+function boxPart(p, i, j, b) {
+  let lx = b[0], ly = b[1], lz = b[2], hx = b[3], hy = b[4], hz = b[5];
+  for (; i < j; i += 3) {
+    lx = Math.min(lx, p[i]); ly = Math.min(ly, p[i + 1]); lz = Math.min(lz, p[i + 2]);
+    hx = Math.max(hx, p[i]); hy = Math.max(hy, p[i + 1]); hz = Math.max(hz, p[i + 2]);
   }
-  const box = new THREE.Box3(lo, hi), c = box.getCenter(new THREE.Vector3());
+  b[0] = lx; b[1] = ly; b[2] = lz; b[3] = hx; b[4] = hy; b[5] = hz;
+}
+function reachPart(p, i, j, cx, cy, cz, r2) {
+  for (; i < j; i += 3) { const dx = cx - p[i], dy = cy - p[i + 1], dz = cz - p[i + 2]; r2 = Math.max(r2, dx * dx + dy * dy + dz * dz); }
+  return r2;
+}
+function* boundsOf(geo, p) {
+  const n = p.length, b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < n; i += SLICE) { boxPart(p, i, Math.min(n, i + SLICE), b); if (i + SLICE < n) yield; }
+  const box = new THREE.Box3(new THREE.Vector3(b[0], b[1], b[2]), new THREE.Vector3(b[3], b[4], b[5])), c = box.getCenter(new THREE.Vector3());
   let r2 = 0;
-  for (let i = 0; i < n; i += 3) {
-    const dx = c.x - p[i], dy = c.y - p[i + 1], dz = c.z - p[i + 2];
-    r2 = Math.max(r2, dx * dx + dy * dy + dz * dz);
-    if ((i + 3) % SLICE === 0) yield;
-  }
+  for (let i = 0; i < n; i += SLICE) { r2 = reachPart(p, i, Math.min(n, i + SLICE), c.x, c.y, c.z, r2); if (i + SLICE < n) yield; }
   geo.boundingBox = box; geo.boundingSphere = new THREE.Sphere(c, Math.sqrt(r2));
+}
+// (a list's numbers in one block of their exact length, the pieces back to the store as each is copied: a generator, a
+// slice at a time - the copies of a tile of the centre's relief are some 130 MB)
+function* floatsOf(L) {
+  const n = L.length, out = new Float32Array(takeBlock(4 * n), 0, n), [ps, ns] = L.out();
+  for (let i = 0, o = 0, d = 0; i < ps.length; i++) {
+    const p = ps[i], k = ns[i];
+    out.set(k === p.length ? p : p.subarray(0, k), o); o += k;
+    giveBlock(p.buffer);
+    if ((d += k) >= 4 * SLICE) { d = 0; yield; }
+  }
+  return out;
 }
 const NEAR = 380;               // (m: the relief is built for the tiles within this of the camera)
 const CELL = 200;               // (each tile's relief in cells of 200 m, each drawn while the camera is within SHOW m of its middle: every wall
@@ -1164,17 +1237,17 @@ export function buildFacadeRelief(U, { base = '', cities = ['spb', 'moscow'], ma
       yield;
       const name = a.name, mat = a.mat ?? (name.endsWith('#glass') ? glassMat(name.slice(0, -6)) : name.endsWith('#door') ? doorMat(name.slice(0, -5))
         : name.endsWith('#shut') ? shutMat(name.slice(0, -5)) : name.endsWith('#cut') ? cutMat(name.slice(0, -4)) : name.endsWith('#mould') ? mouldMat() : name.endsWith('#steps') ? stepMat(T.city, false) : name.endsWith('#stept') ? stepMat(T.city, true) : materials(name));
-      if (!mat || !a.p.length) continue;
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', a.p.attr(3));
-      geo.setAttribute('normal', a.n.attr(3));
-      geo.setAttribute('uv', a.u.attr(2));
-      if (a.c.length) geo.setAttribute('aWinC', a.c.attr(3));
-      if (a.k.length) geo.setAttribute('color', a.k.attr(3));
-      yield* boundsOf(geo, a.p);
-      // (its arrays let go once the card has them: nothing reads them again, and a tile of the centre's relief is some
-      // 130 MB of them - citytiles.js letGo)
-      letGo(geo);
+      if (!mat || !a.p.length) { for (const L of [a.p, a.n, a.u, a.c, a.k]) L.drop(); continue; }
+      const geo = new THREE.BufferGeometry(), P = yield* floatsOf(a.p);
+      geo.setAttribute('position', new THREE.BufferAttribute(P, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(yield* floatsOf(a.n), 3));
+      geo.setAttribute('uv', new THREE.BufferAttribute(yield* floatsOf(a.u), 2));
+      if (a.c.length) geo.setAttribute('aWinC', new THREE.BufferAttribute(yield* floatsOf(a.c), 3));
+      if (a.k.length) geo.setAttribute('color', new THREE.BufferAttribute(yield* floatsOf(a.k), 3));
+      yield* boundsOf(geo, P);
+      // (its blocks back to the store once the card has them: nothing reads them again, and a tile of the centre's relief
+      // is some 130 MB of them)
+      for (const at of Object.values(geo.attributes)) at.onUploadCallback = BACK;
       const m = new THREE.Mesh(geo, mat);
       m.name = 'relief.' + name; m.matrixAutoUpdate = false;
       m.userData.noCastFar = true;                     // (mouldings a hand deep: the sun's near picture alone can draw their shade)
@@ -1246,7 +1319,10 @@ export function buildFacadeRelief(U, { base = '', cities = ['spb', 'moscow'], ma
   }
   function stepBuilding(pos) {
     at.x = pos.x; at.z = pos.z;
-    if (!building.length) return;
+    if (!building.length) {
+      if (STORE.bytes > 0 && performance.now() - STORE.at > STORE_IDLE) { STORE.bins.clear(); STORE.bytes = 0; }
+      return;
+    }
     const t0 = performance.now(), ms = inBulk() ? BUILD_MS.bulk : BUILD_MS.walk;
     runBuilding(() => performance.now() - t0 < ms);
     askIdle();
@@ -1329,5 +1405,6 @@ export function buildFacadeRelief(U, { base = '', cities = ['spb', 'moscow'], ma
     return n;
   };
   group.userData.ready = ready;
+  group.userData.store = () => ({ bytes: STORE.bytes, made: STORE.made });
   return group;
 }
