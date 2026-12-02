@@ -29,7 +29,10 @@ const DIR = 'assets/world/cities/';
 // numbers are copied once into a block of their exact length and its pieces go back to a store, which the next list
 // takes its own from. The block goes back to the store too, once the card has its copy.
 // (the store: blocks kept by their size - a quarter of an octave apart - up to STORE_MAX bytes, and all of them let go
-// once nothing has been taken from it or given back for STORE_IDLE ms: the relief built, the store holds nothing)
+// once nothing has been taken from it or given back for STORE_IDLE ms: the relief built, the store holds nothing. A
+// block let go - one the store has no room for, or the store's own as it empties - gives its memory back at once:
+// dropped and left for the browser to collect when it next looks, the page's memory in the 25 s at the blue Moscow
+// front had read higher than v0.0.185's, 1 Dec 2026)
 const STORE_MAX = 256 * 1048576, STORE_IDLE = 10000;
 const STORE = { bins: new Map(), bytes: 0, at: 0, made: 0 };
 /** the store's size for a block of `bytes`: the least of 4 KB x 2^(c/4), rounded up to 64 bytes, that holds them */
@@ -49,9 +52,13 @@ function takeBlock(bytes) {
   STORE.made += s0;
   return new ArrayBuffer(s0);
 }
+/** a block's memory given back at once: the block handed on to an empty one (ArrayBuffer transfer), itself left empty */
+function freeBlock(b) {
+  try { b.transfer?.(0); } catch { /* (a browser without it: the block left for the collector, as before) */ }
+}
 function giveBlock(b) {
   STORE.at = performance.now();
-  if (STORE.bytes + b.byteLength > STORE_MAX) return;
+  if (STORE.bytes + b.byteLength > STORE_MAX) { freeBlock(b); return; }
   let l = STORE.bins.get(b.byteLength); if (!l) STORE.bins.set(b.byteLength, (l = []));
   l.push(b); STORE.bytes += b.byteLength;
 }
@@ -1320,7 +1327,10 @@ export function buildFacadeRelief(U, { base = '', cities = ['spb', 'moscow'], ma
   function stepBuilding(pos) {
     at.x = pos.x; at.z = pos.z;
     if (!building.length) {
-      if (STORE.bytes > 0 && performance.now() - STORE.at > STORE_IDLE) { STORE.bins.clear(); STORE.bytes = 0; }
+      if (STORE.bytes > 0 && performance.now() - STORE.at > STORE_IDLE) {
+        for (const l of STORE.bins.values()) for (const b of l) freeBlock(b);
+        STORE.bins.clear(); STORE.bytes = 0;
+      }
       return;
     }
     const t0 = performance.now(), ms = inBulk() ? BUILD_MS.bulk : BUILD_MS.walk;
