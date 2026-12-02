@@ -114,6 +114,24 @@ function batchFar(group, glb, copies) {
   group.userData.farBatch = (pos, reach, cam) => { for (const f of batches) f(pos, reach, cam); };
 }
 
+// (each copy of a model set in its place and handed to its arrival - here, out of the scope the model was read in: the
+// callback that marks a copy come in had been made in that scope and kept all of it, the model's reader and its file's
+// body with them, for as long as the copy waited to come in - a landmark beyond the walker's reach, as long as he kept
+// away: St Petersburg's, the spa towns', Moscow's two churches, 58 MB at the blue Moscow front, 2 Dec 2026)
+function placeAll(group, scene, glb, placed, copies) {
+  placed.forEach(({ b, y }, i) => {
+    const m = i ? scene.clone(true) : scene;
+    m.rotation.y = b.yaw;
+    m.position.set(b.x, y, b.z);
+    if (b.s !== undefined) m.scale.setScalar(b.s);
+    m.name = 'citymark-' + b.name;
+    const item = copies ? { b, y, m, r: copies.r * (b.s ?? 1), cy: copies.cy * (b.s ?? 1), ready: false, far: false } : null;
+    if (item) copies.push(item);
+    arrive(m, { parent: group }).then(() => { if (item) item.ready = true; });
+  });
+  if (copies) batchFar(group, glb, copies);
+}
+
 /** list: the file's buildings, already read (the walk reads every list as it loads); shapes: plans.json. */
 export function buildCityMarks(world, U, { base = '', file, light = false, list = null, shapes = {} } = {}) {
   const group = new THREE.Group(); group.name = 'citymarks-' + file;
@@ -185,17 +203,7 @@ export function buildCityMarks(world, U, { base = '', file, light = false, list 
           // (its reach about a point over its base, however it is turned)
           copies.meshes = meshes; copies.r = bs.radius + Math.hypot(bs.center.x, bs.center.z); copies.cy = bs.center.y;
         }
-        placed.forEach(({ b, y }, i) => {
-          const m = i ? g.scene.clone(true) : g.scene;
-          m.rotation.y = b.yaw;
-          m.position.set(b.x, y, b.z);
-          if (b.s !== undefined) m.scale.setScalar(b.s);
-          m.name = 'citymark-' + b.name;
-          const item = copies ? { b, y, m, r: copies.r * (b.s ?? 1), cy: copies.cy * (b.s ?? 1), ready: false, far: false } : null;
-          if (item) copies.push(item);
-          arrive(m, { parent: group }).then(() => { if (item) item.ready = true; });
-        });
-        if (copies) batchFar(group, glb, copies);
+        placeAll(group, g.scene, glb, placed, copies);
       }).catch(() => {}));
     }
     return Promise.all(all);

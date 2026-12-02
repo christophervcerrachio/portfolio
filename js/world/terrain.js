@@ -56,6 +56,16 @@ function bilinear(arr, n, u, v) {
   const a = arr[k], b = arr[k + 1], c = arr[k + n], d = arr[k + n + 1];
   return a + (b - a) * fx + (c - a + (d - c - b + a) * fx) * fy;
 }
+// (the same over a map of bytes, each byte read through `table`: the town's map, read as the float copy of it the walk
+// had kept beside its bytes held it - the same numbers to the last bit, without that copy, 49 MB; loadWorld)
+function bilinearBytes(arr, table, n, u, v) {
+  const x = Math.min(n - 1.001, Math.max(0, u * n - 0.5)), y = Math.min(n - 1.001, Math.max(0, v * n - 0.5));
+  const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j, k = j * n + i;
+  const a = table[arr[k]], b = table[arr[k + 1]], c = table[arr[k + n]], d = table[arr[k + n + 1]];
+  return a + (b - a) * fx + (c - a + (d - c - b + a) * fx) * fy;
+}
+// (each byte's value over 255 as a 32-bit float holds it)
+const BYTE01 = Float32Array.from({ length: 256 }, (_, v) => v / 255);
 // the fine relief's tables for the card: the CPU's own hash at every corner of each of its two lattices over the core
 // square, a byte a corner (finehash.js) - made in workers (fine-worker.js), or here where none can be made
 function fineTables(C) {
@@ -111,21 +121,29 @@ export async function loadWorld(base, { renderer, island } = {}) {
   const forestRaw = (x, z) => texel(forest, x, z), roadAt = (x, z) => texel(road, x, z);
   // (how much a place is open meadow, 0..1: not wood, not grain, not road, not town, not rock; as the grass reads it.
   // For the wildflowers, which grow everywhere the meadow does: meadow.js)
-  // the water's flow (flow.png: rg - 0.5, times 6, m/s along x and z), for the bridges' icebreakers
+  // the water's flow (flow.png: rg - 0.5, times 6, m/s along x and z), for the bridges' icebreakers: its two channels
+  // kept, red and green, not the picture's four (49 MB held whole as long as the walk went on, 2 Dec 2026)
   const flw = readOpaque(fl), flOk = flw.length === C.px * C.px * 4;
+  const flRG = flOk ? new Uint8Array(C.px * C.px * 2) : null;
+  for (let i = 0, k = 0; flOk && i < flRG.length; i += 2, k += 4) { flRG[i] = flw[k]; flRG[i + 1] = flw[k + 1]; }
   const flowAt = (x, z) => {
     if (!flOk || !inCircle(x, z)) return [0, 0];
     const i = Math.floor((x - C.x0) / C.span * C.px), j = Math.floor((z - C.z0) / C.span * C.px);
     if (i < 0 || j < 0 || i >= C.px || j >= C.px) return [0, 0];
-    const k = (j * C.px + i) * 4;
-    return [(flw[k] / 255 - 0.5) * 6, (flw[k + 1] / 255 - 0.5) * 6];
+    const k = (j * C.px + i) * 2;
+    return [(flRG[k] / 255 - 0.5) * 6, (flRG[k + 1] / 255 - 0.5) * 6];
   };
   const covB = readOpaque(cb), openM = new Uint8Array(C.px * C.px);
+  // (and the rest of what the footsteps read of the two cover pictures, a byte each - the field, the wet, the rock (255
+  // less cover-b's alpha, as the road's is cover-a's) - so neither picture is kept whole: 98 MB the walk had held for
+  // groundAt below, 2 Dec 2026)
+  const fieldM = new Uint8Array(C.px * C.px), wetM = new Uint8Array(C.px * C.px), rockM = new Uint8Array(C.px * C.px);
   const sm = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
   for (let i = 0, k = 0; i < openM.length; i++, k += 4) {
     const v = 1 - sm(0.35, 0.75, covA[k] / 255) - sm(0.3, 0.6, covA[k + 1] / 255) - sm(0.3, 0.6, 1 - covA[k + 3] / 255)
       - sm(0.3, 0.42, covB[k] / 255) - sm(0.35, 0.7, 1 - covB[k + 3] / 255);   // (the town's paving: none of the meadow's flowers or tufts past its edge, terrain's townW)
     openM[i] = Math.round(255 * Math.min(1, Math.max(0, v)));
+    fieldM[i] = covA[k + 1]; wetM[i] = covA[k + 2]; rockM[i] = 255 - covB[k + 3];
   }
   // copses and lone stands in the open land: clumps of wood a few hundred metres apart where the cover is open meadow,
   // never round the spawn. The same as COPSE_GLSL below.
@@ -172,9 +190,8 @@ export async function loadWorld(base, { renderer, island } = {}) {
   // the height picture itself (dev\world\cityhouses.py), and the half-metre of fine relief had put the town's setts
   // through the yards' gravel and over the pavements; and off from the town's very edge (0.05..0.3 of its cover, not
   // 0.2..0.6): where the cover thinned along a street the relief had come back as divots and bumps)
-  const townF = new Float32Array(C.px * C.px);
-  for (let i = 0, k = 0; i < townF.length; i++, k += 4) townF[i] = covB[k] / 255;
-  const townBilinear = (x, z) => bilinear(townF, C.px, (x - C.x0) / C.span, (z - C.z0) / C.span);
+  // (read from townM through BYTE01: the very numbers the float copy of the map, kept for this, had held)
+  const townBilinear = (x, z) => bilinearBytes(townM, BYTE01, C.px, (x - C.x0) / C.span, (z - C.z0) / C.span);
   const landAt = (x, z) => {
     const e = edge(x, z);
     const h = e > 0 ? coreRaw(x, z) * e + (e < 1 ? farRaw(x, z) * (1 - e) : 0) : farRaw(x, z);
@@ -238,17 +255,18 @@ export async function loadWorld(base, { renderer, island } = {}) {
   };
   const forestAt = (x, z) => Math.max(forestRaw(x, z), copse(x, z) * meadowOpen(x, z));
   // what the ground is at (x, z), for the footsteps (walk.js): the cover pictures as the land's shader reads them (A: R
-  // forest, G field, B wet, A 1 - road; B: R town, A 1 - rock), and the water. One of 'grass', 'field', 'forest',
-  // 'rock', 'road', 'town', 'shore', 'water'; the ways and the bridges are the walker's to add (they know them).
+  // forest, G field, B wet, A 1 - road; B: R town, A 1 - rock), from their bytes kept above, and the water. One of
+  // 'grass', 'field', 'forest', 'rock', 'road', 'town', 'shore', 'water'; the ways and the bridges are the walker's to
+  // add (they know them).
   const groundAt = (x, z) => {
     const w = waterAt(x, z);
     if (w !== null && w - landAt(x, z) > 0.02) return 'water';
     if (!inCircle(x, z)) return 'grass';
     const i = Math.floor((x - C.x0) / C.span * C.px), j = Math.floor((z - C.z0) / C.span * C.px);
     if (i < 0 || j < 0 || i >= C.px || j >= C.px) return 'grass';
-    const k = (j * C.px + i) * 4;
-    const forestV = Math.max(covA[k] / 255, copse(x, z) * meadowOpen(x, z)), fieldV = covA[k + 1] / 255, wetV = covA[k + 2] / 255;
-    const roadV = 1 - covA[k + 3] / 255, townV = covB[k] / 255, rockV = 1 - covB[k + 3] / 255;
+    const k = j * C.px + i;
+    const forestV = Math.max(forest[k] / 255, copse(x, z) * meadowOpen(x, z)), fieldV = fieldM[k] / 255, wetV = wetM[k] / 255;
+    const roadV = road[k] / 255, townV = townM[k] / 255, rockV = rockM[k] / 255;
     if (rockV > 0.5) return townV > 0.5 || wetV > 0.6 ? 'rock' : 'field';   // (the bare hills are farmed: moreFields)
     if (townV > 0.5) return 'town';
     if (roadV > 0.5) return 'road';
@@ -264,7 +282,7 @@ export async function loadWorld(base, { renderer, island } = {}) {
   // stones (world.ways: paths.js), the ground trodden round the country's houses - and how level it is, as the shader
   // works them out, near enough. The pavements, yards and gardens the cities lay over the land are the walker's to
   // leave out (cityprops.js coveredAt)
-  const townLin = (x, z) => bilinear(townF, C.px, (x - C.x0) / C.span, (z - C.z0) / C.span);
+  const townLin = (x, z) => bilinearBytes(townM, BYTE01, C.px, (x - C.x0) / C.span, (z - C.z0) / C.span);
   world.puddleAt = (x, z, wet) => {
     if (!(wet > 0.02) || !inCircle(x, z)) return 0;
     const ways = world.ways;

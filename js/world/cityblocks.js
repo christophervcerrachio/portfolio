@@ -21,8 +21,11 @@ import { DefaultLoadingManager as LM } from 'three';
 
 const DIR = 'assets/world/cities/';
 
-/** A picture's red channel as { w, h, px }, decoded in a worker (pixels-worker.js), or here where no worker can be made. */
-export function readChannel(url, channel = 0) {
+/** A picture's red channel as { w, h, px }, decoded in a worker (pixels-worker.js), or here where no worker can be made;
+ *  with `over`, as { w, h, bits }: a bit a pixel, set where the channel is over `over` (packBits). */
+export function readChannel(url, channel = 0, over = null) {
+  // (packed here only where the worker sent bytes: a worker file from before this, still in the browser's cache)
+  const done = (R) => (R && over !== null && !R.bits ? { w: R.w, h: R.h, bits: packBits(R.px, over) } : R);
   const here = () => new Promise((res) => {
     const img = new Image();
     img.onload = () => {
@@ -34,15 +37,21 @@ export function readChannel(url, channel = 0) {
     };
     img.onerror = () => res(null);
     img.src = url;
-  });
+  }).then(done);
   if (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined') return here();
   return new Promise((res) => {
     let w;
     try { w = new Worker(new URL('./pixels-worker.js', import.meta.url)); } catch { here().then(res); return; }
-    w.onmessage = (e) => { w.terminate(); if (e.data?.error) here().then(res); else res(e.data); };
+    w.onmessage = (e) => { w.terminate(); if (e.data?.error) here().then(res); else res(done(e.data)); };
     w.onerror = () => { w.terminate(); here().then(res); };
-    w.postMessage({ url: new URL(url, location.href).href, channel });
+    w.postMessage({ url: new URL(url, location.href).href, channel, over });
   });
+}
+/** px's bytes as bits, a bit a pixel set where the byte is over `over` - as pixels-worker.js packs them. */
+export function packBits(px, over) {
+  const bits = new Uint8Array((px.length + 7) >> 3);
+  for (let k = 0; k < px.length; k++) if (px[k] > over) bits[k >> 3] |= 1 << (k & 7);
+  return bits;
 }
 
 export function buildCityBlocks(U, { base = '', cities = ['spb', 'moscow'], extras = ['spb-embankments.glb', 'spb-embankments-joints.glb', 'moscow-embankments.glb'], far = Infinity, relief: reliefNear = 380, tiles = 1200, changed = null, heightAt = null, ground = null, merge = 0 } = {}) {
@@ -65,10 +74,15 @@ export function buildCityBlocks(U, { base = '', cities = ['spb', 'moscow'], extr
   group.add(relief);
   // (and a step clear of every wall near: the walls themselves, exact - facaderelief.js push)
   group.userData.wallPush = (x, z, r) => relief.userData.push(x, z, r);
+  // (each city's map a bit a pixel, set where its red is over 127 - all the walker asks of it: a byte a pixel, the two
+  // maps had held 53 MB, 2 Dec 2026)
   group.userData.builtAt = (x, z) => {
     for (const m of masks) {
       const i = Math.floor((x - m.x0) / m.cell), j = Math.floor((z - m.z0) / m.cell);
-      if (i >= 0 && j >= 0 && i < m.nx && j < m.nz) return m.px[j * m.nx + i] > 127;
+      if (i >= 0 && j >= 0 && i < m.nx && j < m.nz) {
+        const k = j * m.nx + i;
+        return (m.bits[k >> 3] & (1 << (k & 7))) !== 0;
+      }
     }
     return false;
   };
@@ -138,8 +152,8 @@ export function buildCityBlocks(U, { base = '', cities = ['spb', 'moscow'], extr
   }
   // (where each house stands, read off the page's own thread: pixels-worker.js)
   for (const city of cities) {
-    Promise.all([fetch(base + DIR + city + '-blocks.grid.json').then((r) => r.json()), readChannel(base + DIR + city + '-built.png')])
-      .then(([G, R]) => { if (R && R.w === G.nx && R.h === G.nz) masks.push({ ...G, px: R.px }); }).catch(() => {});
+    Promise.all([fetch(base + DIR + city + '-blocks.grid.json').then((r) => r.json()), readChannel(base + DIR + city + '-built.png', 0, 127)])
+      .then(([G, R]) => { if (R && R.w === G.nx && R.h === G.nz) masks.push({ ...G, bits: R.bits }); }).catch(() => {});
   }
   // (on a slower machine the houses past `far` are not drawn: hardware.js)
   group.userData.update = (pos) => {
