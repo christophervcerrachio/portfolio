@@ -55,7 +55,8 @@ export function materialLibrary(url, dress) {
 /**
  * One city's tiles of one kind ('h' houses, 'g' ground), all read at once and kept in `group`.
  * show: drawn within this of the camera (to the tile's edge).
- * library: a promise of { name: material }; each(mesh): the caller's own flags for a mesh as it comes in;
+ * library: a promise of { name: material }; each(mesh): the caller's own flags for a mesh as it comes in - and, if
+ * it returns a promise, what is done to the mesh elsewhere, waited for before the tile comes in;
  * changed(): called when tiles came or went (the sun's pictures gather their casters again);
  * merge: a camera farther than this (m) from a super-tile draws it whole, its tiles joined material by material
  * (supertiles.js), in place of its tiles; 0: never.
@@ -87,21 +88,30 @@ export function tileStream({ base = '', city, kind, show = Infinity, group, libr
       const [g, lib] = await Promise.all([gltfLoader().loadAsync(`${base}${DIR}${city}-tiles/${kind}_${t.key}.glb`), library]);
       if (t.state !== 1) { g.scene.traverse((o) => o.geometry?.dispose()); if (t.sup) t.sup.dropped = true; return; }
       g.scene.updateMatrixWorld(true);
-      const meshes = [];
+      const meshes = [], later = [];
       g.scene.traverse((o) => {
         if (!o.isMesh) return;
         const own = lib?.get(o.material?.name);
         if (own) { o.material.dispose?.(); o.material = own; }
         o.matrixAutoUpdate = false;
-        each?.(o);
+        // (what the caller does to a mesh off the walk's thread - a garden's ground laid on the land in a worker,
+        // cityprops.js - waited for before the tile comes in: its promise)
+        const p = each?.(o);
+        if (p) later.push(p);
+        meshes.push(o);
+      });
+      if (later.length) {
+        await Promise.all(later);
+        if (t.state !== 1) { g.scene.traverse((o) => o.geometry?.dispose()); if (t.sup) t.sup.dropped = true; return; }
+      }
+      for (const o of meshes) {
         // (its bounds as the file gives them: the model loader takes them from the file's own extents, never from
         // the triangles - a sum over every vertex of every mesh, the longest part of a tile's coming in)
         if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
         // (its triangles copied for its super-tile while the page still has them: supertiles.js)
         if (t.sup) superKeep(t.sup, o);
         letGo(o.geometry);
-        meshes.push(o);
-      });
+      }
       g.scene.name = `${city}-${kind}-${t.key}`;
       g.scene.matrixAutoUpdate = false;
       // (the tile comes in whole, through the gate (reveal.js, arrive.js): its programs made in the background, its

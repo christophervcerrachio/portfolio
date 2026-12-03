@@ -461,8 +461,8 @@ export function pumpArrivals(pos, now = performance.now()) {
   // (the frame's share by the clock: a frame of a 144 a second screen takes 0.4 of a sixtieth's. It used to grow on a
   //  slow frame, up to 2.5 - so a 40 ms frame was answered with two and a half frames' worth of loading, which is the
   //  stutter feeding itself. While the walk runs the share is now never more than one frame's, whatever the last frame
-  //  took: a stream, not a catch-up. Only the loading picture's own bulk mode (bulkArrivals, which nothing calls in
-  //  this build) may still take more than a frame's share.)
+  //  took: a stream, not a catch-up. Only the loading picture's own bulk mode (bulkArrivals: a book's travel, walk.js
+  //  carry, under its picture) may still take more than a frame's share.)
   const k = Math.min(A.bulk ? 2.5 : 1, Math.max(0.3, dt / 16.7));
   A.last = now;
   if (pos) A.pos = { x: pos.x, z: pos.z };
@@ -526,7 +526,12 @@ export function pumpArrivals(pos, now = performance.now()) {
         const u0 = performance.now();
         let b = 0, whole = true;
         try {
-          if (inStrips(t)) { b = sendStrip(a, t); whole = a.upY === undefined; }
+          // (a picture part of the way up goes on a strip at a time whatever the mode: a book's travel turns the bulk on
+          // (walk.js carry), and a picture then half up had been sent whole - which sends nothing, the card having its
+          // room already - its lower rows never sent and its place among the pictures part of the way up never given
+          // back, so every other piece that uses it waited for it for good: St Peter and Paul's granite after a travel
+          // to the palace, never come in, 2 Dec 2026)
+          if (a.upY !== undefined || inStrips(t)) { b = sendStrip(a, t); whole = a.upY === undefined; }
           else { b = pictureBytes(t); A.renderer.initTexture(t); }
         } catch {
           if (a.upY !== undefined) pictureHold(t, false);

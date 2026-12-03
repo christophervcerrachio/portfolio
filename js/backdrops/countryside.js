@@ -680,7 +680,12 @@ export class CountrysideScene {
       if (this._later?.added) this._addQuays();
     });
     const lateModels = Promise.all([loadLateSpecies(base), ...PARK_MODELS.map(async (n) => { const m = await loadModel(dir, n).catch(() => null); if (m) models[n] = m; })]).catch(() => {});
-    const props = timed('later: furniture made', () => buildCityProps(this.U, models, { base, lateModels, cities: ['spb', 'moscow', 'estate', 'kmv'], heightAt: (x, z) => world.heightAt(x, z), near: G.propsNear, footNear: G.footNear, yardNear: G.yardNear, full: G.propsFull ?? 130,
+    const props = timed('later: furniture made', () => buildCityProps(this.U, models, { base, lateModels, cities: ['spb', 'moscow', 'estate', 'kmv'], heightAt: (x, z) => world.heightAt(x, z),
+      land: { at: (x, z) => world.landAt(x, z), x0: world.json.core.x0, z0: world.json.core.z0, cell: world.json.core.span / world.json.core.px,
+        // (and what landAt reads, for the worker that lays the gardens' layers on a window of it: cityprops.js)
+        h: world.core.h, w: world.core.w, town: world.townM,
+        core: { x0: world.json.core.x0, z0: world.json.core.z0, span: world.json.core.span, px: world.json.core.px, circle: world.circle, rim: world.rim } },
+      near: G.propsNear, footNear: G.footNear, yardNear: G.yardNear, full: G.propsFull ?? 130,
       addTrees: this.woods?.userData.addTrees ? (items) => timed('later: trees added', () => this.woods.userData.addTrees(items)) : null, changed, ground }));
     // (and smoke over two in five of the houses' chimneys, near the walker: world/chimneys.js)
     const smoke = timed('later: smoke made', () => buildChimneySmoke(this.U, { base, near: G.smokeNear ?? 320 }));

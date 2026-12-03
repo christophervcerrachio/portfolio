@@ -19,9 +19,35 @@ function style(kind, w) {
   if (kind === 'foot') return { w: 1.3, earth: 1, cobble: 0, ruts: 0 };   // (a path worn by feet: 1.3 m)
   if (kind === 'track') return { w: 2.6, earth: 1, cobble: 0, ruts: 1 };
   if (kind === 'road') return { w: w ?? 6.5, earth: 1, cobble: 0, ruts: 1 };
-  // the streets (paths.py read_streets): the main ones cobbled (Petersburg's by 1787, Moscow's centre), lanes earth
+  // the streets (paths.py read_streets): the main ones cobbled (Petersburg's by 1787, Moscow's centre), lanes earth -
+  // as the cities lay them below (buildPaths)
   if (kind === 'prospect' || kind === 'main' || kind === 'street') return { w, earth: 0, cobble: 1, ruts: 0 };
   return { w: w ?? 8, earth: 1, cobble: 0, ruts: 0.6 };      // (a lane)
+}
+
+/** Moscow's Garden Ring, the line of the old earthen rampart: inside it the main streets were paved by the 1830s,
+ *  beyond it the suburbs' were not. A circle round the Kremlin's middle (kremlin.json's towers) 2.5 km out, the ring's
+ *  own reach on the period's plans (2.2 to 2.6 km). */
+const GARDEN_RING = { x: -1581, z: -6477, r: 2500 };
+
+/** A street's line in its runs inside and outside a ring, cut where it crosses: [[inside, pts], ...]. */
+function acrossRing(pts, R) {
+  const inR = ([x, z]) => Math.hypot(x - R.x, z - R.z) < R.r, out = [];
+  let run = [pts[0]], side = inR(pts[0]);
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i], s = inR(b);
+    if (s !== side) {
+      // (where the line crosses the circle: bisected to a few centimetres)
+      let lo = 0, hi = 1;
+      for (let k = 0; k < 16; k++) { const m = (lo + hi) / 2; if (inR([a[0] + (b[0] - a[0]) * m, a[1] + (b[1] - a[1]) * m]) === side) lo = m; else hi = m; }
+      const c = [a[0] + (b[0] - a[0]) * lo, a[1] + (b[1] - a[1]) * lo];
+      run.push(c); if (run.length > 1) out.push([side, run]);
+      run = [c]; side = s;
+    }
+    run.push(b);
+  }
+  if (run.length > 1) out.push([side, run]);
+  return out;
 }
 
 /** A country way's line made smooth, as feet and wheels wear it: the builder's route comes off a grid and keeps small
@@ -144,19 +170,25 @@ export function buildPaths(world, extra = [], { clip } = {}) {
     ways.push({ kind, ...style(kind), pts: smoothLine(at0) });
   }
   for (const p of J.paths ?? []) for (const part of outside(p.pts, clip)) { const pts = dryEnds(world, part); if (pts.length > 1) ways.push({ kind: p.kind, ...style(p.kind, p.w), pts: smoothLine(pts) }); }
-  // (every street of a city paved, the lanes too: a lane's earth had run as a strip of dirt down the middle of the brick
-  // street)
-  // (Moscow's streets, beaten earth (terrain.js), carry the cart wheels' ruts as its period pictures show them; Petersburg's
-  // setts none)
+  // (every street of Petersburg paved, the lanes too: a lane's earth had run as a strip of dirt down the middle of the
+  // brick street)
+  // (Moscow's main streets inside the Garden Ring cobbled - fieldstones laid in sand, each house paving the street
+  // before its own front, as they were by the 1830s - and cut where they cross the ring's line; its lanes, and its
+  // streets beyond the ring, beaten earth (terrain.js), with the cart wheels' ruts its period pictures show.
+  // 29 Nov 2026: from v0.0.184 until then every street of Moscow had been earth)
   for (const list of Object.values(J.streets ?? {})) for (const s of list) {
     const msk = s.pts.reduce((a, q) => a + q[1], 0) / s.pts.length < -1200;
-    ways.push({ kind: s.kind, ...style(s.kind, s.w), earth: 0, cobble: 1, ruts: msk ? 0.7 : 0, pts: s.pts });
+    if (!msk) { ways.push({ kind: s.kind, ...style(s.kind, s.w), earth: 0, cobble: 1, ruts: 0, pts: s.pts }); continue; }
+    for (const [inside, pts] of acrossRing(s.pts, GARDEN_RING)) {
+      const cob = inside && s.kind !== 'lane';
+      ways.push({ kind: s.kind, ...style(s.kind, s.w), earth: cob ? 0 : 1, cobble: cob ? 1 : 0, ruts: cob ? 0 : 0.7, pts });
+    }
   }
   // (a grid of the ways' segments, 64 m cells, to find the ones near a point quickly)
   const CELL = 64, grid = new Map(), segs = [];
   for (const w of ways) for (let i = 1; i < w.pts.length; i++) {
     const [ax, az] = w.pts[i - 1], [bx, bz] = w.pts[i], k = segs.length;
-    segs.push([ax, az, bx, bz, w.w / 2]);
+    segs.push([ax, az, bx, bz, w.w / 2, w.cobble ? 1 : 0]);
     const r = w.w / 2 + 2;
     for (let cx = Math.floor((Math.min(ax, bx) - r) / CELL); cx <= Math.floor((Math.max(ax, bx) + r) / CELL); cx++)
       for (let cz = Math.floor((Math.min(az, bz) - r) / CELL); cz <= Math.floor((Math.max(az, bz) + r) / CELL); cz++) {
@@ -168,6 +200,20 @@ export function buildPaths(world, extra = [], { clip } = {}) {
     let best = 1e9;
     if (l) for (const k of l) {
       const [ax, az, bx, bz, hw] = segs[k], dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz || 1;
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / L2));
+      best = Math.min(best, Math.hypot(x - ax - t * dx, z - az - t * dz) - hw);
+    }
+    return best;
+  };
+  // (the distance from (x, z) to the nearest cobbled way's edge - a city's paved street - for the walker's feet:
+  // walk.js underfoot)
+  const cobbleNear = (x, z) => {
+    const l = grid.get(Math.floor(x / CELL) + ',' + Math.floor(z / CELL));
+    let best = 1e9;
+    if (l) for (const k of l) {
+      const [ax, az, bx, bz, hw, cob] = segs[k];
+      if (!cob) continue;
+      const dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz || 1;
       const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / L2));
       best = Math.min(best, Math.hypot(x - ax - t * dx, z - az - t * dz) - hw);
     }
@@ -367,7 +413,7 @@ export function buildPaths(world, extra = [], { clip } = {}) {
     for (const P of [N, F]) { P.cx = P.cz = NaN; P.L = null; }
   };
   const areaAt = (x, z) => { const l = AG.get(Math.floor(x / AC) + ',' + Math.floor(z / AC)); return !!l && l.some((k) => inArea[k](x, z)); };
-  return { tex: N.tex, uniforms, update, near, clearance, ways, addAreas, areaAt };
+  return { tex: N.tex, uniforms, update, near, cobbleNear, clearance, ways, addAreas, areaAt };
 }
 
 /** The shader's side: what the ways are at p (R earth, G cobbles, B ruts; 0 outside the pictures): the near picture

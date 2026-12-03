@@ -811,20 +811,22 @@ export async function initWalk(container, opts = {}) {
     if (s.bridges?.userData.deckAt(x, z) != null) return s.cityBridges?.userData.stoneAt?.(x, z) ? 'cobble' : 'wood';
     const g = W.groundAt?.(x, z) ?? 'grass';
     if (g === 'water') return 'water';
-    // (Moscow's unpaved streets and squares - all but the Kremlin's and Red Square (terrain.js earthAt) - and the
-    // city's own ground laid over the land: a pavement, a yard, a garden (cityprops.js coveredAt))
+    // (Moscow's earth - all of it but the Kremlin's ground and Red Square (terrain.js earthAt) - and on it the cobbles
+    // of its main streets inside the Garden Ring (paths.js cobbleNear); the city's own ground laid over the land: a
+    // pavement, a yard, a garden (cityprops.js coveredAt))
     const covered = !!s.cityProps?.userData.coveredAt?.(x, z), earth = g === 'town' && (W.earthAt?.(x, z) ?? 0) > 0.5;
+    const cobbled = earth && (W.ways?.cobbleNear?.(x, z) ?? 1e9) < 0.15;
     // (a puddle where the land's shader lays one, as wet as the ground is now (terrain.js puddleAt) - not under the
-    // city's own ground: the step a splash, the ground's own under the water - on a town's setts (or bare rock) the
-    // heel strikes stone, on the earth of the ways, the yards and Moscow's streets it sinks into mud. The two grounds a
-    // puddle lies on)
+    // city's own ground: the step a splash, the ground's own under the water - on a town's setts or cobbles (or bare
+    // rock) the heel strikes stone, on the earth of the ways, the yards and Moscow's unpaved streets it sinks into mud.
+    // The two grounds a puddle lies on)
     const wet = s.U?.uWet?.value ?? 0;
     if (wet > 0.02 && (W.puddleAt?.(x, z, wet) ?? 0) > 0.5 && !covered) {
-      return g === 'rock' || (g === 'town' && !earth) ? 'puddle-cobble' : 'puddle-dirt';
+      return g === 'rock' || (g === 'town' && (!earth || cobbled)) ? 'puddle-cobble' : 'puddle-dirt';
     }
-    // (dry, Moscow's streets the hard clay of a street the sun has baked, firmer than a country road's dirt - 29 Nov
-    // 2026: until v0.0.184 they had sounded of setts)
-    if (earth && !covered) return 'clay';
+    // (dry, Moscow's cobbles their stones; its lanes, squares and outer streets the hard clay of a street the sun has
+    // baked, firmer than a country road's dirt - 29 Nov 2026: until v0.0.184 all of them had sounded of setts)
+    if (earth && !covered) return cobbled ? 'cobble' : 'clay';
     if (W.ways && W.ways.near(x, z) < 0.15) return g === 'town' ? 'cobble' : 'dirt';
     return { road: 'dirt', town: 'cobble' }[g] ?? g;
   }

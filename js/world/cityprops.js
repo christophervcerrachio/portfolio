@@ -21,6 +21,7 @@ import { DefaultLoadingManager as LM } from 'three';
 import { receiveSun } from '../backdrops/sunshadow.js';
 import { placeCopies } from '../backdrops/models.js';
 import { parallax } from './parallax.js';
+import { drapeArrays, describe, readLayer, writeLayer } from './drape.js';
 
 const DIR = 'assets/world/cities/', PDIR = 'assets/world/props/';
 const TILE = 160, NEAR = 600, TREE_NEAR = 700, FOOT_NEAR = 900, YARD_NEAR = 1400;
@@ -39,6 +40,9 @@ const KINDS = { fountain: 'prop-fountain', bench: 'prop-bench', lamp: 'prop-lamp
   // (the public gardens' own - dev\world\parks.py, 13 Nov 2026: their railing and gates the canals' cast iron, their
   // statues TRELLIS.2's from FLUX.2 pictures (props\statue_blender.py), the rest Blender's from props.py)
   'park-railing': 'prop-railing', 'park-gate': 'prop-canal-gate',
+  // (a garden's gate opened: each of its leaves a model of its own, hung at its hinge - the canals' gate's, shut, its
+  // hinge at the origin: dev\world\site190\tools\park_leaves_blender.py - and swung into the garden: parkLeaves)
+  'park-leaf-l': 'prop-park-leaf-l', 'park-leaf-r': 'prop-park-leaf-r',
   'statue-a': 'prop-statue-a', 'statue-b': 'prop-statue-b', bust: 'prop-bust', pedestal: 'prop-pedestal',
   urn: 'prop-urn', 'urn-ped': 'prop-urn-ped', 'topiary-cone': 'prop-topiary-cone', pavilion: 'prop-pavilion', kiosk: 'prop-kiosk',
   // (a lantern on an iron bracket on a garden wall along a Moscow street - dev\world\cities\street_lamps.py, 13 Nov 2026)
@@ -145,7 +149,7 @@ float dtNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 
 // cities' furniture cost (10 Nov 2026: 19 million triangles a frame, and twice that again in the sun's pictures).
 const REACH = { bench: 0.42, barrel: 0.35, firewood: 0.4, bollard: 0.42, well: 0.6, sentry: 0.7, 'window-box': 0.3, gate: 0.8, 'gate-top': 0.6, 'gate-side': 0.5, 'gate-leaf': 0.5, 'canal-gate': 0.8, railing: 0.75, lamp: 0.85,
   'fence-grey': 0.7, 'fence-green': 0.7,   // (Moscow's yard fences: 130,000 pieces, a thin line at 400 m)
-  'park-railing': 0.75, 'park-gate': 0.8, 'statue-a': 0.6, 'statue-b': 0.6, bust: 0.55, pedestal: 0.6, urn: 0.5, 'urn-ped': 0.55,
+  'park-railing': 0.75, 'park-gate': 0.8, 'park-leaf-l': 0.8, 'park-leaf-r': 0.8, 'statue-a': 0.6, 'statue-b': 0.6, bust: 0.55, pedestal: 0.6, urn: 0.5, 'urn-ped': 0.55,
   'topiary-cone': 0.45, kiosk: 0.8 };
 
 // The models that have a light copy (prop-<name>.lod.glb, dev\world\props\lod_blender.py: a tenth of the triangles,
@@ -153,9 +157,48 @@ const REACH = { bench: 0.42, barrel: 0.35, firewood: 0.4, bollard: 0.42, well: 0
 // whose middle is further than `full` m (hardware.js propsFull).
 // (the yard gate's parts have none: a few hundred triangles each)
 const LIGHT = ['bench', 'lamp', 'railing', 'barrel', 'firewood', 'well', 'fountain', 'canal-gate', 'stall', 'portico-col-1', 'portico-col-2', 'portico-top-1', 'portico-top-2', 'portico-top-1s',
-  'park-railing', 'park-gate', 'statue-a', 'statue-b', 'bust', 'pavilion', 'kiosk'];
+  'park-railing', 'park-gate', 'park-leaf-l', 'park-leaf-r', 'statue-a', 'statue-b', 'bust', 'pavilion', 'kiosk'];
 
-export function buildCityProps(U, models = {}, { base = '', cities = ['spb', 'moscow'], heightAt = null, near = NEAR, footNear = FOOT_NEAR, yardNear = YARD_NEAR, addTrees = null, changed = null, full = 130, ground = null, lateModels = null } = {}) {
+// The public gardens' gates opened (his of 29 Nov 2026, 20:44: the walker passed through a gate that stood shut). A
+// garden's gate had been the canals' cast-iron gate whole, one leaf shut across the way and one ajar; here each gate
+// in a city's list (its 'park-gate') is its two leaves, each hung at its hinge - the left 1.053, the right 1.051 of the
+// gate's own length from its middle, times its stretch - and turned into the garden (the gate's -z) as far as
+// dev\world\site185\tools\gates2.py found clear of the furniture, the hedges, the garden walls and the railing's
+// granite: 90 degrees for most, less, or out to the street where nothing inside was clear. G: the city's
+// <city>-park-gates.json, [x, z, left, right] in degrees for each gate, found by where it stands (within 5 cm); a gate
+// it does not name keeps its leaves shut. R: the city's lists as readProps gives them; returned with the gates' block
+// of numbers made two, one for each leaf kind, in the same tiles.
+const HINGE_L = 1.053, HINGE_R = 1.051;
+export function parkLeaves(R, G) {
+  const K = R?.kinds?.find((k) => k.kind === 'park-gate');
+  if (!K || !Array.isArray(G?.gates)) return R;
+  const cells = new Map(), C = 4, cell = (x, z) => Math.floor(x / C) + ',' + Math.floor(z / C);
+  for (const g of G.gates) { const k = cell(g[0], g[1]); let l = cells.get(k); if (!l) cells.set(k, (l = [])); l.push(g); }
+  const find = (x, z) => {
+    let best = null, bd = 0.05;
+    const i0 = Math.floor(x / C), j0 = Math.floor(z / C);
+    for (let i = i0 - 1; i <= i0 + 1; i++) for (let j = j0 - 1; j <= j0 + 1; j++) {
+      for (const g of cells.get(i + ',' + j) ?? []) { const d = Math.hypot(g[0] - x, g[1] - z); if (d < bd) { bd = d; best = g; } }
+    }
+    return best;
+  };
+  const D = K.data, n = D.length / 6, left = new Float32Array(D.length), right = new Float32Array(D.length);
+  const rad = Math.PI / 180, st = { gates: n, named: 0, open: 0, out: 0, shut: 0 };
+  for (let k = 0; k < n; k++) {
+    const o = k * 6, x = D[o], z = D[o + 2], yaw = D[o + 3], along = D[o + 4], g = find(x, z);
+    if (g) st.named++;
+    const aL = g?.[2] ?? 0, aR = g?.[3] ?? 0;
+    for (const a of [aL, aR]) st[a > 0 ? 'open' : a < 0 ? 'out' : 'shut']++;
+    // (the gate's own +x in the world, its line: three.js turns +x to (cos yaw, -sin yaw) about +y)
+    const dx = Math.cos(yaw), dz = -Math.sin(yaw);
+    left.set([x - dx * HINGE_L * along, D[o + 1], z - dz * HINGE_L * along, yaw + aL * rad, along, D[o + 5]], o);
+    right.set([x + dx * HINGE_R * along, D[o + 1], z + dz * HINGE_R * along, yaw - aR * rad, along, D[o + 5]], o);
+  }
+  return { ...R, gates: st, kinds: [...R.kinds.filter((k) => k !== K), { kind: 'park-leaf-l', data: left, tiles: K.tiles },
+    { kind: 'park-leaf-r', data: right, tiles: K.tiles }] };
+}
+
+export function buildCityProps(U, models = {}, { base = '', cities = ['spb', 'moscow'], heightAt = null, near = NEAR, footNear = FOOT_NEAR, yardNear = YARD_NEAR, addTrees = null, changed = null, full = 130, ground = null, lateModels = null, land = null } = {}) {
   const group = new THREE.Group(); group.name = 'cityprops';
   const tiles = new Map();               // 'i,j' -> { g: Group, c: [x, z], trees: Group | null }
   const tileOf = (x, z) => {
@@ -204,6 +247,90 @@ export function buildCityProps(U, models = {}, { base = '', cities = ['spb', 'mo
       const k = i + ',' + j; let l = COVER.get(k); if (!l) COVER.set(k, (l = [])); l.push(E);
     }
   };
+  // (the layers laid on the land between their corners: drape.js - in a worker of its own, drape-worker.js, so the walk's
+  // thread does none of it: each layer's arrays sent with the land's height picture round it, a few dozen texels a
+  // side, and the layer laid there taken back as its new geometry. Where no worker can be made, or it cannot lay one,
+  // here, as before. What it did, for tests: the meshes looked at and those changed, their triangles before and after,
+  // where each was laid, the ms of the walk's own thread it took, the worker's)
+  const DRAPED = new Set(['gravel', 'sand', 'lawn', 'parterre']);
+  const draped = { meshes: 0, changed: 0, t0: 0, t1: 0, ms: 0, worker: 0, here: 0, workerMs: 0, sums: {} };
+  // (a layer's new geometry, its bounds the file's, a metre taller)
+  const laidOn = (o, L) => {
+    const g = o.geometry, geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(L.pos, 3));
+    for (const a of L.attrs) geo.setAttribute(a.name, new THREE.BufferAttribute(a.array, a.size, a.normalized));
+    geo.setIndex(new THREE.BufferAttribute(L.index, 1));
+    if (g.boundingSphere) { geo.boundingSphere = g.boundingSphere.clone(); geo.boundingSphere.radius += 1; }
+    if (g.boundingBox) { geo.boundingBox = g.boundingBox.clone(); geo.boundingBox.max.y += 1; }
+    g.dispose();
+    o.geometry = geo;
+  };
+  // (for the test: each layer as laid, a sum of its corners' bits - dev\tests\test190.js lays the same layers on its
+  // page and sums them alike)
+  const sumOf = (L) => { let h = 2166136261; for (const v of new Uint32Array(L.pos.buffer, L.pos.byteOffset, L.pos.length)) h = Math.imul(h ^ v, 16777619) >>> 0; return h; };
+  const keyOf = (o, d) => `${d.off[0].toFixed(1)},${d.off[2].toFixed(1)}:${o.name}:${d.attrs.find((q) => q.name === 'position').count}`;
+  const layHere = (o, d) => {
+    const r = drapeArrays(readLayer(d), land.at, land);
+    draped.here++;
+    if (!r) return;
+    const L = writeLayer(r, d);
+    draped.sums[keyOf(o, d)] = sumOf(L);
+    laidOn(o, L);
+    draped.changed++;
+  };
+  // (the land round a layer, a window of the three pictures landAt reads - two texels past its bounds each way)
+  const C = land?.core;
+  const windowOf = (d) => {
+    const n = C.px, cell = C.span / n;
+    const i0 = Math.max(0, Math.floor((d.box[0] - C.x0) / cell - 0.5) - 2), i1 = Math.min(n - 1, Math.floor((d.box[2] - C.x0) / cell - 0.5) + 3);
+    const j0 = Math.max(0, Math.floor((d.box[1] - C.z0) / cell - 0.5) - 2), j1 = Math.min(n - 1, Math.floor((d.box[3] - C.z0) / cell - 0.5) + 3);
+    const ni = i1 - i0 + 1, nj = j1 - j0 + 1, h = new Float32Array(ni * nj), w = new Uint8Array(ni * nj), t = new Uint8Array(ni * nj);
+    for (let j = 0; j < nj; j++) {
+      const k = (j0 + j) * n + i0;
+      h.set(land.h.subarray(k, k + ni), j * ni); w.set(land.w.subarray(k, k + ni), j * ni); t.set(land.town.subarray(k, k + ni), j * ni);
+    }
+    return { i0, j0, ni, nj, h, w, t };
+  };
+  let worker = null, jobs = 0;
+  const waiting = new Map();
+  const drapeWorker = () => {
+    if (worker !== null) return worker;
+    if (!C || !land.h || !land.w || !land.town) return (worker = false);
+    try { worker = new Worker(new URL('./drape-worker.js', import.meta.url), { type: 'module' }); } catch { return (worker = false); }
+    worker.onmessage = (e) => { const r = waiting.get(e.data.id); waiting.delete(e.data.id); r?.(e.data); };
+    // (a worker that cannot be made - its file not there: every layer waiting for it laid here, and the rest too)
+    worker.onerror = (e) => {
+      e.preventDefault?.();
+      const was = worker; worker = false; was.terminate();
+      for (const r of waiting.values()) r(null);
+      waiting.clear();
+    };
+    return worker;
+  };
+  const drape = (o) => {
+    const t = performance.now();
+    const d = describe(o);
+    draped.meshes++; draped.t0 += (o.geometry.index?.count ?? 0) / 3;
+    const done = () => { draped.t1 += (o.geometry.index?.count ?? 0) / 3; };
+    if (!d) { done(); draped.ms += performance.now() - t; return null; }
+    const w = drapeWorker();
+    if (!w) { layHere(o, d); done(); draped.ms += performance.now() - t; return null; }
+    const id = ++jobs;
+    const back = new Promise((res) => waiting.set(id, res)).then((m) => {
+      const t2 = performance.now();
+      if (!m || m.error) layHere(o, d);
+      else {
+        draped.worker++; draped.workerMs += m.ms;
+        if (m.laid) { draped.sums[keyOf(o, d)] = sumOf(m.laid); laidOn(o, m.laid); draped.changed++; }
+      }
+      done();
+      draped.ms += performance.now() - t2;
+    });
+    w.postMessage({ id, layer: d, win: windowOf(d), core: C });
+    draped.ms += performance.now() - t;
+    return back;
+  };
+  group.userData.draped = () => ({ ...draped, ms: +draped.ms.toFixed(1), workerMs: +draped.workerMs.toFixed(1), sums: { ...draped.sums } });
   /** Whether the cities' own ground - a yard, a garden, a pavement - is laid over the land's at (x, z). */
   group.userData.coveredAt = (x, z) => {
     const l = COVER.get(Math.floor(x / CC) + ',' + Math.floor(z / CC));
@@ -265,13 +392,32 @@ export function buildCityProps(U, models = {}, { base = '', cities = ['spb', 'mo
       if (ground) library.then((lib) => { ground[city] = lib; });
       // (the flat ground - gravel, lawn, beds, pavements - throws no shadow; the hedges and the gardens' walls do; and
       // where it lies is kept for the walker's feet: coveredAt)
+      // (and the yards' gravel and the gardens' lawns, sand walks and parterres laid on the land between their corners
+      // as well as at them, as each tile comes in: where the land rose between a triangle's corners it had come up
+      // through it - his of 29 Nov 2026, a garden by the Neva. drape.js, on the land as it is drawn (countryside.js
+      // gives its height and its picture's texels: `land`))
       streams.push(tileStream({ base, city, kind: 'g', show: yardNear, group, library, changed,
-        each: (o) => { if (!/hedge|gwall|coping/.test((o.material.name || '').toLowerCase())) { o.userData.noCast = true; keepCover(o); } } }));
+        each: (o) => {
+          const nm = (o.material.name || '').toLowerCase();
+          if (/hedge|gwall|coping/.test(nm)) return;
+          o.userData.noCast = true;
+          // (where it lies kept for the feet first, from the layer as it came - the same ground, before and after it is
+          // laid: the cuts are within its triangles - then laid, the tile waiting for it: citytiles.js)
+          keepCover(o);
+          return land && DRAPED.has(nm) ? drape(o) : null;
+        } }));
     }
     // (the lists read and sorted into tiles in a worker - props-worker.js: Moscow's alone is 12 MB - and the porticos
     // from the city's houses (city_blender.py: Moscow's mansions only) with them)
     const lists = readProps(base + DIR + city + '-props.json', city === 'moscow' ? base + DIR + city + '-porticos.json' : null);
-    Promise.all([lists, ready, lateModels]).then(([R]) => listCity(R, city)).catch(() => {}).finally(() => { listed++; });
+    // (and the public gardens' gates opened, where the city has them: parkLeaves)
+    const gates = city === 'spb' || city === 'moscow'
+      ? fetch(base + DIR + city + '-park-gates.json').then((r) => (r.ok ? r.json() : null)).catch(() => null) : null;
+    Promise.all([lists, ready, lateModels, gates]).then(([R, , , G]) => {
+      const L = G ? parkLeaves(R, G) : R;
+      if (L?.gates) (group.userData.parkGates ??= {})[city] = L.gates;
+      return listCity(L, city);
+    }).catch(() => {}).finally(() => { listed++; });
   }
   let listed = 0;
   async function listCity(R, city) {

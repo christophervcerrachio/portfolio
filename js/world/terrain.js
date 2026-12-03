@@ -275,7 +275,9 @@ export async function loadWorld(base, { renderer, island } = {}) {
     if (fieldV > 0.5) return 'field';
     return 'grass';
   };
-  const world = { json, heightAt, landAt, waterAt, flowAt, groundAt, forestAt, roadAt, meadowAt, townAt, tex, uniforms, core, coverAt, circle: CI, inCircle };
+  // (townM and RIM too: with core's heights and water codes, all landAt reads - a window of them is what the gardens'
+  // layers are laid on in a worker, cityprops.js)
+  const world = { json, heightAt, landAt, waterAt, flowAt, groundAt, forestAt, roadAt, meadowAt, townAt, tex, uniforms, core, coverAt, circle: CI, inCircle, townM, rim: RIM };
   // the rain's puddles as the land's shader lays them (LAND_FRAG pudG, pudNoise), for the walker's footsteps (walk.js):
   // how much of a puddle lies at (x, z), 0..1, the ground's wetness being `wet` (the shader's uWet). Where they lie,
   // the shader's own numbers to the last bit (pudHash); the ground they lie on - the towns' paving, the ways' earth and
@@ -297,9 +299,10 @@ export async function loadWorld(base, { renderer, island } = {}) {
     const fill = 0.78 - 0.2 * smoothCPU(0.15, 1, wet);
     return smoothCPU(fill, fill + 0.035, lowP) * g * smoothCPU(0.95, 0.99, flatY);
   };
-  // (Moscow's streets of beaten earth and sand, not setts, as the land's shader lays them (LAND_FRAG earthT): south of z
+  // (Moscow's ground of beaten earth and sand, not setts, as the land's shader lays it (LAND_FRAG earthT): south of z
   // -1000, wholly so by -1400, but for the Kremlin's ground and Red Square, paved (paved(): their outlines, kremlin.js
-  // fills them in). 0..1, for the footsteps (walk.js): a puddle in a street there lies on earth)
+  // fills them in). 0..1, for the footsteps (walk.js): a puddle in a street there lies on earth - unless a cobbled
+  // street runs there, its main streets inside the Garden Ring (paths.js cobbleNear))
   const inside = (P, n, x, z) => {
     let c = false;
     for (let i = 0, j = n - 1; i < n; j = i++) {
@@ -633,7 +636,7 @@ vec4 pudMirror(vec3 p, vec3 r) {
 // the ground up close: ComfyUI's tiles of each ground (meadow, ploughed soil, forest floor, cart road, river bank, rock;
 // GROUND below), each at its true size, two takes of it turned and shifted in patches so its repeats never line up;
 // tinted to the land's colour there (the tile's own colour over its average), so near and far agree
-uniform highp sampler2DArray uGT; uniform float uGOn; uniform float uGM[9]; uniform vec3 uGMean[9]; uniform float uGOk[9];
+uniform highp sampler2DArray uGT; uniform float uGOn; uniform float uGM[10]; uniform vec3 uGMean[10]; uniform float uGOk[10];
 ${WAYS_GLSL}
 vec3 gTake(int L, vec2 p) {
   float m = uGM[L];
@@ -655,7 +658,7 @@ vec3 gBump(vec3 dx, vec3 dz, vec3 nrm, float hx, float hz, float k) {
 // own height (its light and dark: stones, clods and needles stand proud, cracks and hollows sink), ten steps and a
 // refinement, the place it meets taken for the colour and the relief. Its depth in metres by the ground (uGDepth), only
 // near the camera.
-uniform float uGDepth[9];
+uniform float uGDepth[10];
 float gHgt(int L, vec2 q) {
   vec3 t = gTake(L, q);
   return clamp(dot(t, vec3(0.2126, 0.7152, 0.0722)) / max(dot(uGMean[L], vec3(0.2126, 0.7152, 0.0722)), 0.02) * 0.5, 0.0, 1.0);
@@ -789,10 +792,14 @@ void main() {
   float cobV = wy.g * nearW;
   if (wc > 0.5) cobV *= smoothstep(wc * 0.5 - 20.0 + 0.62, wc * 0.5 - 20.0 + 0.72, vW.y);   // (the streets' setts too)
   roadV *= 1.0 - smoothstep(0.0, 0.25, under);   // (no way drawn on the bed under the water: the bridges carry them over)
-  // (Moscow's streets beaten earth and sand, not setts - the period's pictures of its streets: setts only inside the
-  // Kremlin and on Red Square. Moscow lies south of z -1200, Petersburg north of +1600)
-  float earthT = (1.0 - smoothstep(-1400.0, -1000.0, p.y)) * (1.0 - paved(p));
-  roadV = max(roadV, cobV * earthT); cobV *= 1.0 - earthT;
+  // (Moscow's lanes, squares and yards beaten earth and sand, as the period's pictures show them, and its streets beyond
+  // the Garden Ring; its main streets inside the ring cobbled with fieldstones, the ways' own cobbles here (paths.js) -
+  // 29 Nov 2026: from v0.0.184 until then all of it earth, setts only inside the Kremlin and on Red Square. Moscow lies
+  // south of z -1200, Petersburg north of +1600)
+  // (and the Kremlin's ground and Red Square paved with the same fieldstones, as they were in the 1830s - the granite
+  // setts came a century later: 2 Dec 2026. mosT: Moscow; earthT: Moscow's earth, all of it but those two)
+  float mosT = 1.0 - smoothstep(-1400.0, -1000.0, p.y);
+  float earthT = mosT * (1.0 - paved(p));
   // (the ways' earth colour, near and far alike)
   vec3 roadCol = uGOk[5] > 0.5 ? uGMean[5] * 0.82 : uRoad;   // (the trail tile's own colour, near and far alike)
   // (Moscow's streets the pale sandy earth of its pictures, mottled - packed sand, dust, a darker damp patch here and
@@ -801,7 +808,9 @@ void main() {
   earthMos *= 1.0 - 0.18 * smoothstep(0.66, 0.8, vnoise(p * 0.09 + 3.3));
   roadCol = mix(roadCol, earthMos, earthT);
   c = mix(c, roadCol * (0.9 + 0.2 * vnoise(p * 0.8)), roadV * (1.0 - cobV));
-  c = mix(c, uTown * 0.95, cobV);
+  // (Moscow's cobbles their own fieldstones' colour, the setts' elsewhere)
+  vec3 mosCob = (uGOk[9] > 0.5 ? uGMean[9] : uTown) * (0.92 + 0.12 * vnoise(p * 0.05));
+  c = mix(c, mix(uTown * 0.95, mosCob, mosT), cobV);
   // (the cities: their houses stand as models now (world/cityblocks.js), so the ground between them is the streets'
   // and the yards': setts, near and far, the Kremlin and Red Square with the rest)
   // (a country way that ran on into a city left a seam in the town's cover along its line, and its earth lay there as a
@@ -824,11 +833,14 @@ void main() {
   if (wc > 0.5) townW *= smoothstep(wc * 0.5 - 20.0 + 0.15, wc * 0.5 - 20.0 + 0.6, vW.y + (vnoise(p * 0.8) - 0.5) * 0.35 + (vnoise(p * 3.3) - 0.5) * 0.15);
   vec3 setts = (uGOk[6] > 0.5 ? uGMean[6] : uTown) * (0.92 + 0.12 * vnoise(p * 0.05));
   // (Moscow's streets, squares and yards of beaten earth and sand, as the period's pictures show them - Nikolskaya
-  // street, a monastery's square, Strastnaya square: setts only inside the Kremlin and on Red Square. Petersburg's
-  // paved. Moscow lies south of z -1200, Petersburg north of +1600)
+  // street, a monastery's square, Strastnaya square: paved only inside the Kremlin and on Red Square, with the
+  // fieldstones of its cobbled streets. Petersburg's paved with setts. Moscow lies south of z -1200, Petersburg north of
+  // +1600)
   vec3 earthC = earthMos;
-  c = mix(c, mix(setts, earthC, earthT), townW);
-  roadV = max(roadV, townW * earthT);
+  // (Moscow's town ground its earth, but where a cobbled street runs over it: the street's stones)
+  float mosW = cobV * earthT;
+  c = mix(c, mix(mix(setts, mosCob, mosT), mix(earthC, mosCob, mosW), earthT), townW);
+  roadV = max(roadV, townW * earthT * (1.0 - mosW));
   cobV = max(cobV, townW * (1.0 - earthT));
   // the ground up close, by what the land is here
   float hgt = 0.0;
@@ -843,13 +855,14 @@ void main() {
     wField = max(wField, wWood * min(dirtP, 1.0));
     // (Moscow's earth - its streets and the roads near it: ComfyUI's packed street sand, street-earth; the land's trail tile
     // elsewhere)
-    float w[9]; w[0] = 1.0; w[1] = wField; w[2] = wWood; w[3] = wBank; w[4] = wRock; w[5] = wRoad * (1.0 - earthT * uGOk[8]); w[6] = cobV; w[7] = wWood * debrisP;
-    w[8] = wRoad * earthT;
+    // (the cobbles: the setts' tile, and Moscow's streets their fieldstones' own, moscow-cobbles)
+    float w[10]; w[0] = 1.0; w[1] = wField; w[2] = wWood; w[3] = wBank; w[4] = wRock; w[5] = wRoad * (1.0 - earthT * uGOk[8]); w[6] = cobV * (1.0 - mosT); w[7] = wWood * debrisP;
+    w[8] = wRoad * earthT; w[9] = cobV * mosT;
     // (the parallax: the ray marched through the ground that lies uppermost here, its place used for every layer)
     float pk = 1.0 - smoothstep(18.0, 40.0, cd);
     if (pk > 0.0) {
       int top = 0; float tw = 0.0;
-      for (int L = 1; L < 9; L++) if (w[L] * uGOk[L] > 0.35) { top = L; tw = w[L]; }
+      for (int L = 1; L < 10; L++) if (w[L] * uGOk[L] > 0.35) { top = L; tw = w[L]; }
       // (none on the ways' beaten earth: its march stepped into fine bands across the path, like a plank floor, at a
       // low look)
       if (top == 5 || top == 8) top = -1;
@@ -858,7 +871,7 @@ void main() {
     }
     // (each layer laid over the ones before it, as the colour above was)
     vec3 tint = vec3(1.0); hgt = 0.0;
-    for (int L = 0; L < 9; L++) {
+    for (int L = 0; L < 10; L++) {
       if (L > 0 && w[L] * uGOk[L] < 0.01) continue;
       vec3 t = gTake(L, p);
       // (the meadow keeps the land's own greens, varied by its tile; the others are their own ground, as drawn: needles,
@@ -882,10 +895,16 @@ void main() {
   }
   // the setts' lattice on past the close tiles: the cobble tile at its true size, its mipmaps fading it into its own mean
   // colour as it gets too fine to see, so the paving far off is the paving near, smaller
-  float farCob = cobV * uGOk[6] * smoothstep(35.0, 150.0, cd);
+  float farCob = cobV * uGOk[6] * (1.0 - mosT) * smoothstep(35.0, 150.0, cd);
   if (farCob > 0.001) {
     vec3 rc = texture(uGT, vec3(p / uGM[6], 6.0)).rgb / max(uGMean[6], vec3(0.02));
     c = mix(c, c * clamp(rc, vec3(0.3), vec3(2.0)), farCob);
+  }
+  // (and Moscow's fieldstones, theirs)
+  float farMos = cobV * uGOk[9] * mosT * smoothstep(35.0, 150.0, cd);
+  if (farMos > 0.001) {
+    vec3 rc = texture(uGT, vec3(p / uGM[9], 9.0)).rgb / max(uGMean[9], vec3(0.02));
+    c = mix(c, c * clamp(rc, vec3(0.3), vec3(2.0)), farMos);
   }
   if (nearK > 0.001) {
     // (the wheels' ruts: pressed in, darker, a little wet)
@@ -1174,15 +1193,16 @@ function ringGeometry(n) {
 }
 
 // The ground tiles, in the order the land's shader blends them (its layer), each covering m metres: meadow, ploughed
-// soil, forest floor, river bank, rock, cart road, city cobbles. Seamless tiles from ComfyUI's material picture and make_tile.py
-// (art\comfy\out\pass; detail-pass), at assets/world/ground/<name>.jpg.
-export const GROUND = [['meadow', 1.5], ['field-soil', 2.0], ['forest-floor', 1.5], ['bank-pebbles', 2.0], ['rock', 2.0], ['road', 3.0], ['cobble', 2.0], ['forest-debris', 1.5], ['street-earth', 3.0]];
+// soil, forest floor, river bank, rock, cart road, city cobbles (the setts), the woods' debris, Moscow's street earth
+// and Moscow's fieldstone cobbles. Seamless tiles from ComfyUI's material picture and make_tile.py (art\comfy\out\pass;
+// detail-pass), at assets/world/ground/<name>.jpg.
+export const GROUND = [['meadow', 1.5], ['field-soil', 2.0], ['forest-floor', 1.5], ['bank-pebbles', 2.0], ['rock', 2.0], ['road', 3.0], ['cobble', 2.0], ['forest-debris', 1.5], ['street-earth', 3.0], ['moscow-cobbles', 1.6]];
 const WAYS_OFF = { uWayT: { value: null }, uWayC: { value: new THREE.Vector2(1e9, 1e9) }, uWaySpan: { value: 512 }, uWayT2: { value: null }, uWayC2: { value: new THREE.Vector2(1e9, 1e9) }, uWaySpan2: { value: 2048 } };
 /** Whether the ground's close-up tiles are in (the page holds its veil until they are). */
 export const groundLoaded = () => groundU.uGOn.value > 0.5;
 const groundU = { uGT: { value: null }, uGOn: { value: 0 }, uGM: { value: GROUND.map((g) => g[1]) }, uGMean: { value: GROUND.map(() => new THREE.Vector3(0.5, 0.5, 0.5)) }, uGOk: { value: GROUND.map(() => 0) },
   // (each ground's depth for its parallax, m: grass and soil shallow, pebbles and rock deeper)
-  uGDepth: { value: [0.025, 0.03, 0.04, 0.05, 0.07, 0.035, 0.04, 0.05, 0.03] } };
+  uGDepth: { value: [0.025, 0.03, 0.04, 0.05, 0.07, 0.035, 0.04, 0.05, 0.03, 0.05] } };
 // (asked for once, as early as the walk can: countryside.js starts it with the world's pictures)
 let groundAsked = null;
 export const preloadGround = (base = '') => (groundAsked ??= loadGround(base));
