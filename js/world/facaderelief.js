@@ -16,7 +16,6 @@ import { arrive, inBulk, makingArrival } from './arrive.js';
 import { gltfLoader } from '../gltf.js';
 import { timed } from '../loadreport.js';
 import { receiveSun } from '../backdrops/sunshadow.js';
-import { styleNow } from '../retro.js';
 import { segments, layoutOf } from './facademods.js';
 
 const DIR = 'assets/world/cities/';
@@ -544,9 +543,6 @@ export function buildFacadeRelief(U, { base = '', cities = ['spb', 'moscow'], ma
     // per front material: positions, normals, uvs
     const acc = new Map(); const boxes = []; const insts = [];
     const get = (name, ck, cell = CELL) => { const k = name + '|' + ck; let a = acc.get(k); if (!a) acc.set(k, (a = { name, ck, cell, p: new Floats(), n: new Floats(), u: new Floats(), c: new Floats(), k: new Floats() })); return a; };
-    // (the windows' frames are not built for an older machine's picture of 240 lines: its windows are the picture's own,
-    // no holes - interiors.js)
-    const frOK = !(styleNow() && styleNow().lines <= 240);
     for (const w of walls) {
       yield;
       // (k0, cut: a wall shared with a lower house - it shows from `cut` up, its windows from storey band k0 up:
@@ -556,7 +552,7 @@ export function buildFacadeRelief(U, { base = '', cities = ['spb', 'moscow'], ma
       // portico's two middle columns' pedestals, which its door's steps keep to - dev/world/city_blender.py)
       const [px, py, qx, qy, y0, st, fi, sh0, sh1, lay, k0 = 0, , lev = null, room = null, shopName = null] = w;
       let dix = 0;
-      const fname = T.I.fronts[fi], key = 'facade-' + fname.slice(6), fb = BAYS[key], fr = FRONTS[key], FM = frOK ? FRAMES[key] : null;
+      const fname = T.I.fronts[fi], key = 'facade-' + fname.slice(6), fb = BAYS[key], fr = FRONTS[key], FM = FRAMES[key];
       if (!fb || !fr) continue;
       fb.my ??= fr.my; fb.mx ??= fr.mx;
       const H = fr.H;
@@ -720,7 +716,7 @@ export function buildFacadeRelief(U, { base = '', cities = ['spb', 'moscow'], ma
       // over its bays, its picture its joinery alone, and each opening in it - shops.json, fractions of its picture - is
       // a hole near the walker (openings.js cut) with its reveals, head and sill 0.16 m deep in the frame's paint and,
       // at the back, its glass: the goods behind it, from the shop's picture of its openings)
-      if (frOK && shopName && sh0 >= 0 && SHOPS?.[shopName]) {
+      if (shopName && sh0 >= 0 && SHOPS?.[shopName]) {
         let s_ = 0, sA = null, sB = null;
         for (const [, , wm, kind] of SG[0]) { if (kind === 'S') { if (sA === null) sA = s_; sB = s_ + wm; } s_ += wm; }
         const hg = bandsFor(fb, st, T.I.storey)[0][2], SP = SHOPS[shopName];
@@ -1381,10 +1377,10 @@ export function buildFacadeRelief(U, { base = '', cities = ['spb', 'moscow'], ma
         if (d > near + 400) { T.g.traverse((o) => { if (o.isInstancedMesh) o.dispose(); else if (o.isMesh) o.geometry.dispose(); }); T.g.removeFromParent(); T.g = null; T.arriving = false; unhashWalls(T); T.state = 0; continue; }
         if (want) {
           const nearF = Math.min(SHOW, CUT, FRAMES_NEAR) + FCELL / 2;
-          // (a cell drawn while the camera is within SHOW of its nearest edge, not its middle: with a small reach - an older
-          // machine's 60 m - a wall 30 m off whose cell's middle lay 100 m off had its glass and door left undrawn while
-          // its holes were open, the yard behind seen through every window - seen live at GameCube and Dreamcast,
-          // 13 Nov 2026)
+          // (a cell drawn while the camera is within SHOW of its nearest edge, not its middle: with a small reach -
+          // level 4's 60 m - a wall 30 m off whose cell's middle lay 100 m off had its glass and door left undrawn
+          // while its holes were open, the yard behind seen through every window - seen live at levels 5 and 4, 13 Nov
+          // 2026)
           for (const c of T.g.userData.cells) c.m.visible = Math.max(Math.abs(c.x - pos.x), Math.abs(c.z - pos.z)) - (c.near ? 0 : CELL / 2) < (c.near ? nearF : SHOW);
         }
       }

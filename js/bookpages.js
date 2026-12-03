@@ -4,9 +4,7 @@
 // versts from where the walker stands, the whole list centred on its leaf; the left page, the plate leaf, its drawing
 // and nothing else - the plate is the leaf. The line under the printer's hand is red.
 // A page is measured in millimetres from its top left as the reader sees it, the leaf's own size (PAGE); its canvas
-// is drawn at whatever size the look needs (book.js: finer for the full look, coarse and heavier for a picture of
-// 240 lines or fewer, where the small lines under each place are left out). Every line that can be chosen is kept with
-// its box, for the cursor (hit).
+// is drawn at the size book.js gives it. Every line that can be chosen is kept with its box, for the cursor (hit).
 export const PAGE = { w: 212, h: 270 };
 // (the text block: the left page's inner margin and the right's are over the fold, where 43 mm of the leaf dives into
 // the gutter - book_geom.py)
@@ -71,15 +69,15 @@ function smallCaps(g, str, x, y, size, { align = 'left', track = 0.08, weight = 
 function rule(g, x0, x1, y, t) { g.fillRect(x0, y - t / 2, x1 - x0, t); }
 
 /** A title in the 1830s manner: large spaced capitals, an italic line under it, a thick and thin rule. */
-function title(g, k, side, big, under, y, coarse) {
+function title(g, k, side, big, under, y) {
   const [x0, x1] = BLOCK[side].map((v) => v * k), cx = (x0 + x1) / 2;
   g.fillStyle = INK;
-  smallCaps(g, big, cx, y * k, (coarse ? 10 : 9.5) * k, { align: 'center', track: 0.16, weight: coarse ? 700 : 500 });
+  smallCaps(g, big, cx, y * k, 9.5 * k, { align: 'center', track: 0.16, weight: 500 });
   let yy = y;
-  if (under && !coarse) {
+  if (under) {
     yy += 7; g.font = face(4.4 * k, { italic: true }); g.textAlign = 'center'; g.fillText(under, cx, yy * k); g.textAlign = 'left';
   }
-  yy += coarse ? 5.5 : 5;
+  yy += 5;
   rule(g, cx - 16 * k, cx + 16 * k, yy * k, Math.max(1, 0.7 * k)); rule(g, cx - 16 * k, cx + 16 * k, (yy + 1.3) * k, Math.max(1, 0.25 * k));
   return yy + 1.3;
 }
@@ -99,52 +97,52 @@ export function versts(m) {
 }
 
 /** The right page: the places. data: { places: [{id, group, title, sub, dist (m)}], hover (an id) }. Returns its boxes. */
-export function drawPlaces(g, W, H, data, { tile = null, coarse = false } = {}) {
+export function drawPlaces(g, W, H, data, { tile = null } = {}) {
   const k = W / PAGE.w, side = 'recto', [x0, x1] = BLOCK[side].map((v) => v * k), boxes = [];
   paper(g, W, H, tile, k);
   g.textBaseline = 'alphabetic';
   // (no running head over the title, 22 Nov 2026: the page's name stands once, as its title; the folio stands centred
   // at the foot, below)
-  let y = title(g, k, side, 'Places', 'and how far each lies from where you stand', BLOCK.top + 18, coarse) + (coarse ? 8 : 9);
-  g.fillStyle = INK; g.font = face((coarse ? 4.6 : 3.6) * k, { italic: true, weight: coarse ? 600 : 400 }); g.textAlign = 'right';
+  let y = title(g, k, side, 'Places', 'and how far each lies from where you stand', BLOCK.top + 18) + 9;
+  g.fillStyle = INK; g.font = face(3.6 * k, { italic: true, weight: 400 }); g.textAlign = 'right';
   g.fillText('Versts', x1, y * k); g.textAlign = 'left';
-  y += coarse ? 3 : 2.5;
+  y += 2.5;
   let group = null;
-  const T = coarse ? 8.2 : 5.6, S = 4.0;                 // (the em of a place's name, and of the line under it, mm)
+  const T = 5.6, S = 4.0;                 // (the em of a place's name, and of the line under it, mm)
   for (const p of data.places) {
     if (p.group !== group) {
-      group = p.group; y += coarse ? 10.5 : 8.2;
-      g.fillStyle = INK; smallCaps(g, group, (x0 + x1) / 2, y * k, (coarse ? 5.2 : 3.9) * k, { align: 'center', track: 0.12, weight: coarse ? 700 : 500 });
-      y += coarse ? 2 : 1.6;
+      group = p.group; y += 8.2;
+      g.fillStyle = INK; smallCaps(g, group, (x0 + x1) / 2, y * k, 3.9 * k, { align: 'center', track: 0.12, weight: 500 });
+      y += 1.6;
     }
-    y += coarse ? 10.6 : 7.2;
+    y += 7.2;
     const on = data.hover === p.id, top = y - T * 0.85;
     g.fillStyle = on ? RED : INK;
     const d = versts(p.dist ?? Infinity), here = d === 'here';
-    g.font = face(T * k, { italic: here, weight: coarse ? 700 : 400 });
+    g.font = face(T * k, { italic: here, weight: 400 });
     const dw = g.measureText(d).width;
-    let t = T; g.font = face(t * k, { weight: coarse ? 700 : (on ? 500 : 400) });
-    while (t > T * 0.7 && g.measureText(p.title).width > x1 - x0 - dw - 5 * k) { t -= T * 0.05; g.font = face(t * k, { weight: coarse ? 700 : (on ? 500 : 400) }); }
+    let t = T; g.font = face(t * k, { weight: on ? 500 : 400 });
+    while (t > T * 0.7 && g.measureText(p.title).width > x1 - x0 - dw - 5 * k) { t -= T * 0.05; g.font = face(t * k, { weight: on ? 500 : 400 }); }
     const name = p.title, nw = g.measureText(name).width;
     g.fillText(name, x0, y * k);
-    g.font = face(T * k, { italic: here, weight: coarse ? 700 : 400 });
+    g.font = face(T * k, { italic: here, weight: 400 });
     g.textAlign = 'right'; g.fillText(d, x1, y * k); g.textAlign = 'left';
     leaders(g, k, x0 + nw + 1.2 * k, x1 - dw - 1.2 * k, y * k, T);
-    if (!coarse && p.sub) {
+    if (p.sub) {
       y += 5.4; g.font = face(S * k, { italic: true }); g.fillText(p.sub, x0 + 5 * k, y * k);
     }
     boxes.push({ id: p.id, box: [BLOCK[side][0] - 2, top - 1.2, BLOCK[side][1] + 2, y + 1.8] });
   }
   // (the folio on the leaf's own middle, at the foot: everything on this page stands on the centre line)
   g.fillStyle = INK; g.textAlign = 'center';
-  g.font = face((coarse ? 5.2 : 3.8) * k, { weight: coarse ? 700 : 400 });
+  g.font = face(3.8 * k, { weight: 400 });
   g.fillText('vii', (PAGE.w / 2) * k, (BLOCK.bottom + 9) * k);
   g.textAlign = 'left';
   return boxes;
 }
 
 /** The left page: the plate leaf. data: { vignette, plate }. Returns no boxes: nothing on the leaf is a control. */
-export function drawGraphics(g, W, H, data, { tile = null, coarse = false } = {}) {
+export function drawGraphics(g, W, H, data, { tile = null } = {}) {
   // (the plate leaf, and the plate IS the leaf: the drawing covers the whole of it, fore-edge to fold and head to foot,
   //  with nothing printed over it - no name, no folio, no head band, no running head, no title, no sentence)
   const k = W / PAGE.w;                                   // (mm on the page -> device pixels)

@@ -115,8 +115,8 @@ const MAPS = ['map', 'alphaMap', 'normalMap', 'roughnessMap', 'metalnessMap', 'a
  * resolution: birchlook.js), 'leaves' (leaf cards, each its own green), 'body' (as made). U: the shared uniforms.
  */
 export function windMaterial(src, { kind, height, sway = 0, bough = 1, U, look = {}, species = 'birch', texOf = null }) {
-  // (texOf: each texture as this material is to read it - a picture drawn once from the model reads them as the full
-  // look does, whatever the style: woods.js, the far trees' pictures; retro.js unforced)
+  // (texOf: each texture as this material is to read it - woods.js gives one for the far trees' pictures, drawn once
+  // from the model)
   const tx = texOf ?? ((t) => t);
   const m = src.clone(), T = speciesTex(species), S = SPECIES[species];
   if (texOf) for (const k of MAPS) if (m[k]) m[k] = texOf(m[k]);

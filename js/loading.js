@@ -5,17 +5,16 @@
 // the first moment; the rest rises out of the ground as the files come in, the far things first; when the first view
 // is in, the picture finishes - the bar runs to its end, the rest rises - and fades, and the walk is under it, its own
 // things still rising into place (world/arrive.js).
-// In an older machine's look (hardware.js STYLES) the picture is drawn at that machine's lines and colours.
 //
 // Everything that moves here moves by the browser's compositor (a transform, an opacity), so it keeps moving while
 // the page's own work - reading the world, making its shaders - holds the page up.
 //
 // index.html starts it as the page opens (so it is there before the walk's code has even come in); walk.js then tells
 // it how far the load has come:
-//   startLoading(el, { style, still, idle, base }) -> { stage(label), say(text), progress(p), done(), remove() }
+//   startLoading(el, { still, idle, base }) -> { stage(label), say(text), progress(p), done(), remove() }
 //     done() returns how long the picture takes to finish and fade (ms): the walk keeps still until it has gone.
-//     style: 'full' or an older machine's name; still: none (?still - tests); idle: the browser cannot draw the walk -
-//     the picture stays, everything risen, with no words. A second call returns the same picture (its style updated).
+//     still: none (?still - tests); idle: the browser cannot draw the walk - the picture stays, everything risen, with
+//     no words. A second call returns the same picture.
 //   makeLoading(el, opts): a picture of its own, the same in every way - a place chosen in the book is travelled to
 //     under one (walk.js travel), told how far the place has come in (progress, 0 to 1).
 //   carry(): the picture as it stands, kept for a moment (sessionStorage career-load-carry) when the page is about to
@@ -35,8 +34,6 @@ const STEPS = [
   ['settling', 0.96], ['veil lifted', 1],
 ];
 const STEP = new Map(STEPS);
-// (each look's pictures: its lines for the whole screen - hardware.js STYLES)
-const RES = { full: 'full', xbox360: 'full', gamecube: '480', dreamcast: '480', n64: '240', ps1: '240', gba: '160' };
 // (the picture's end, done(): how long each thing still down takes to rise in the last run - or to come in where it
 // stands, with less motion asked for - how long the whole picture stands once all is up, how long it takes to fade, ms)
 const RISE = 900, SHOW_IN = 450, HOLD = 250, FADE = 1000;
@@ -61,14 +58,13 @@ export function startLoading(el, opts = {}) {
 /** A loading picture of its own in `el`, apart from the page's first (a place travelled to). */
 export function makeLoading(el, opts = {}) { return el ? make(el, { ...opts, carried: null }) : null; }
 
-function make(el, { style = 'full', still = false, idle = false, base = '', carried = null }) {
+function make(el, { still = false, idle = false, base = '', carried = null }) {
   const dir = base + 'assets/load/';
   const reduce = (() => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } })();
   const words = el.querySelector('.walk-load-words'), bar = el.querySelector('.walk-load-bar i');
   let frieze = null, atlasIn = false, gone = false, doneAt = 0, goneAt = 0, lastRise = 0, timer = 0;
-  // (a picture carried on from the page before: its look, where its bar stood, and when its motion began, the clock's
-  // time - the page before's own first moment, or the one before that)
-  if (carried?.style) style = carried.style;
+  // (a picture carried on from the page before: where its bar stood, and when its motion began, the clock's time - the
+  // page before's own first moment, or the one before that)
   const from0 = carried ? Math.min(0.99, Math.max(0, +carried.shown || 0)) : 0;
   const born = carried?.t0 ?? Date.now() - performance.now();
   // (the load's own progress drawn on what is left of the bar: a carried picture's bar runs on from where it stood)
@@ -127,7 +123,6 @@ function make(el, { style = 'full', still = false, idle = false, base = '', carr
     },
     remove,
     update(o) {
-      if (o.style && o.style !== style) { style = o.style; el.dataset.style = style; dress(); }
       if (o.still) remove();
     },
     /** The picture as it stands, for the page about to be loaded again (index.html sets it up before that page's
@@ -140,7 +135,7 @@ function make(el, { style = 'full', still = false, idle = false, base = '', carr
         const m = bar ? getComputedStyle(bar).transform.match(/matrix\(([^,]+)/) : null;
         const drawn = m ? Math.min(shown, +m[1]) : shown;
         sessionStorage.setItem(CARRY, JSON.stringify({
-          at: Date.now(), t0: born, shown: +drawn.toFixed(4), words: words?.textContent ?? '', style,
+          at: Date.now(), t0: born, shown: +drawn.toFixed(4), words: words?.textContent ?? '',
           pieces: [...el.querySelectorAll('.walk-load-piece')].map((d) => ({
             name: d.dataset.name, layer: d.closest('.walk-load-layer')?.dataset.layer, css: d.style.cssText,
             up: d.classList.contains('is-up'),
@@ -155,7 +150,6 @@ function make(el, { style = 'full', still = false, idle = false, base = '', carr
     gone = true; clearInterval(timer); el.remove(); if (C === api) C = null;
   }
 
-  el.dataset.style = style;
   if (still) { remove(); return api; }
   if (reduce) el.classList.add('is-calm');
   if (idle) { el.classList.add('is-idle'); if (words) words.parentElement.hidden = true; }
@@ -198,22 +192,21 @@ function make(el, { style = 'full', still = false, idle = false, base = '', carr
     if (idle) { for (const p of waiting.splice(0)) p.el.classList.add('is-up'); }
   }).catch(() => { /* (the land and the sky alone) */ });
 
-  /** Every thing's picture and size in the look in force: its part of that look's one picture of them all. */
+  /** Every thing's picture and size: its part of the one picture of them all. */
   function dress() {
     if (!frieze) return;
-    const res = RES[style] ?? 'full', A = frieze.atlas[res], k = frieze.ppu[res];
+    const A = frieze.atlas.full, k = frieze.ppu.full;
     const url = dir + A.src;
     atlasIn = false;
     const img = new Image(); img.src = url;
     (img.decode ? img.decode() : Promise.resolve()).then(() => { atlasIn = true; }, () => { atlasIn = true; });
     const u = (v) => `calc(${+(v / k).toFixed(5)} * var(--u))`;
     for (const p of frieze.pieces) {
-      const [sx, sy, sw, sh] = p.sprite[res], s = p.el.style;
+      const [sx, sy, sw, sh] = p.sprite.full, s = p.el.style;
       s.left = `calc(50% + ${p.x} * var(--u))`; s.width = u(sw); s.height = u(sh);
       s.backgroundImage = `url("${url}")`; s.backgroundSize = `${u(A.w)} ${u(A.h)}`; s.backgroundPosition = `${u(-sx)} ${u(-sy)}`;
-      // (taller things take longer to rise; in an older machine's look they rise a line or two at a time)
+      // (taller things take longer to rise)
       s.setProperty('--d', (1.25 + 1.5 * Math.min(1, p.h / 0.32)).toFixed(2) + 's');
-      s.setProperty('--n', String(Math.max(4, Math.round(p.h * (res === 'full' ? 240 : +res) / 2))));
     }
   }
 

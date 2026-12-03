@@ -11,10 +11,9 @@
 // For tests and stills: ?t=<seconds> shows that moment, ?still holds it; window.__walk is the scene and its controls.
 // Dev only (remove with the free-cam): P copies the view's pose, then a box dragged round the problem; __walk.pose()
 // reads the pose and __walk.goTo(pose) returns to it.
-import { chooseTier, rememberTier, step, settingsOf, cutFor, LOWEST, LAST, STYLES } from './hardware.js';
+import { chooseTier, rememberTier, step, settingsOf, cutFor, LOWEST, LAST } from './hardware.js';
 import { setTextureCap } from './texcap.js';
 import { watch as watchPictures, state as pictureState } from './pictures.js';
-import { useStyle } from './retro.js';
 import { initDepth } from './depthmode.js';
 import * as THREE from 'three';
 import { CountrysideScene } from './backdrops/countryside.js';
@@ -61,28 +60,21 @@ export async function initWalk(container, opts = {}) {
   initDepth(renderer);                                     // (the depth even to the horizon: depthmode.js)
   // (the pictures' decoded copies let go once the card has them, from the moment the walk opens: pictures.js)
   const pictures = watchPictures(renderer);
-  // (the machine's graphics settings: its chip, cores, memory and screen place it in a tier, which the first frames
-  // check and the frame time keeps adjusting - hardware.js)
-  // (?tune={"blocksMerge":0,...}: the tier's settings tried otherwise, for measuring them - a test's, never a visitor's)
+  // (the machine's graphics settings: its chip, cores and memory place it at a level, which the first frames check and
+  // the frame time keeps adjusting - hardware.js)
+  // (?tune={"blocksMerge":0,...}: the level's settings tried otherwise, for measuring them - a test's, never a
+  // visitor's)
   let tune = {}; try { tune = JSON.parse(params.get('tune') || '{}'); } catch { /* (none) */ }
-  // (the full world at the tier's resolution, or the world of its cut where this machine was found to need less of it -
-  // hardware.js settingsOf)
+  // (the full world at the level's resolution, or the world of its cut where this machine was found to need less of
+  // it - hardware.js settingsOf)
   const gfxInfo = chooseTier(renderer.getContext()), GFX = { ...settingsOf(gfxInfo), ...tune };
   console.info('[gfx]', gfxInfo.tier, '- the world of', gfxInfo.cut, '-', gfxInfo.why, '-', gfxInfo.gpu);
-  // (below the full look, an older machine's way of drawing - hardware.js STYLES, retro.js: its own number of lines
-  // whatever the screen, its textures' filtering, its corners on the pixel grid; set before anything is made)
-  const retro = useStyle(GFX.style ? STYLES[GFX.style] : null, canvas);
-  // (the book at the screen's own resolution in every look: an older machine's picture is then drawn into the corner of a
-  // canvas the screen's size and brought up to it by the page itself, the book laid over it - bookover.js; a still and
-  // ?nobook, with no book, keep the canvas the look's own size, scaled up by the browser, as before)
-  const overLow = !!retro && !still && !params.has('nobook');
-  if (overLow) canvas.style.imageRendering = 'auto';
-  renderer.setPixelRatio(retro && !overLow ? 1 : Math.min(devicePixelRatio || 1, retro ? 2 : GFX.pixelRatio));
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, GFX.pixelRatio));
   // (the least share of the canvas the scene comes down to before any of the world is cut - hardware.js LOWEST, 35% of
   // the screen's pixels each way - or, with the least of the world already, the least of all, LAST; a desktop card's own
   // least, which holds the full resolution, for a desktop card, and a test's ?tune its own)
   const FLOOR = gfxInfo.locked || 'minScale' in tune ? GFX.minScale
-    : Math.min(GFX.minScale, (gfxInfo.cut === 'gba' ? LAST : LOWEST) / renderer.getPixelRatio());
+    : Math.min(GFX.minScale, (gfxInfo.cut === 'level1' ? LAST : LOWEST) / renderer.getPixelRatio());
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   // (a graphics card thrown out, reset, or run out of memory: the walk's pictures, its programs and its buffers are
   // gone with the context and never come back on their own - it showed as a dead, black, silent page. The loss is
@@ -115,17 +107,16 @@ export async function initWalk(container, opts = {}) {
       location.reload();
     }, 900);
   });
-  // (a 360's picture finished with the film-like curve of its years - retro.js tone - the rest with the neutral one)
-  renderer.toneMapping = retro?.tone === 'filmic' ? THREE.ACESFilmicToneMapping : THREE.NeutralToneMapping;
+  renderer.toneMapping = THREE.NeutralToneMapping;
   renderer.toneMappingExposure = 1.0;
-  // (a laptop's built-in graphics holds its pictures in the machine's own memory: each kept no larger than the tier's
+  // (a laptop's built-in graphics holds its pictures in the machine's own memory: each kept no larger than the level's
   // texMax, drawn down as it is read - texcap.js)
   setTextureCap(GFX.texMax);
   // (every texture filtered at the card's full anisotropy, 16 on most: textures seen at a glancing angle - the ground,
-  // the ways, bark, planks - stay sharp into the distance. On a tier with `aniso` no texture is filtered past that,
+  // the ways, bark, planks - stay sharp into the distance. At a level with `aniso` no texture is filtered past that,
   // whatever it asks for: three clamps each to what the card says it can do, so the card is made to say less - a
   // built-in chip pays for every tap)
-  // (the card's own, kept for the book: its pictures are read as the full look reads them in every look - book.js)
+  // (the card's own, kept for the book: its pictures are read at the card's own anisotropy at every level - book.js)
   const cardAniso = renderer.capabilities.getMaxAnisotropy();
   if (GFX.aniso) renderer.capabilities.getMaxAnisotropy = () => Math.min(cardAniso, GFX.aniso);
   THREE.Texture.DEFAULT_ANISOTROPY = renderer.capabilities.getMaxAnisotropy();
@@ -133,17 +124,17 @@ export async function initWalk(container, opts = {}) {
   const camera = new THREE.PerspectiveCamera();        // (the scene draws through its own camera; this one only shows it)
 
   // (the sky: ?sky=day or ?sky=evening holds one - evening.js; a still stays in the day unless asked)
-  const s = new CountrysideScene({ id: 'countryside', name: 'Russian summer', quality: GFX.scene, gfx: GFX, retro, sound: windSound,
+  const s = new CountrysideScene({ id: 'countryside', name: 'Russian summer', quality: GFX.scene, gfx: GFX, sound: windSound,
     sky: ['day', 'evening'].includes(params.get('sky')) ? params.get('sky') : null, still: frozenT !== null,
     horizon: '#c9d1d6', anchor: [0.5, 0.56], pitch: PITCH });
   stage.background = s.horizon;
   stage.add(s.group);
   s.setFade(1);
   // (the book over the picture at the screen's resolution, where the picture is smaller than the screen - bookover.js)
-  const over = makeBookOver({ renderer, scene: s, low: overLow, smooth: overLow && STYLES[GFX.style].scaleUp === 'smooth' });
+  const over = makeBookOver({ renderer, scene: s });
   // (what comes in once the walk has begun - world/arrive.js: made for the scene's own picture, rising into place)
   setupArrivals({ renderer, scene: s.land, camera: () => s.cam, target: () => s.rt, shadow: () => s.shadow, still: still || noRise,
-    budget: GFX.style ? { ms: 4, tex: 8e6, geo: 5e6, compiles: 2 } : null,
+    budget: null,
     // (21 Nov 2026: the load radius capped. A visitor's world grows in within this of him and rises out of the ground
     //  as he comes to the rest; ?dev keeps the whole world in, because from high above the free-cam every house has to
     //  be there to judge a layout.)
@@ -169,7 +160,7 @@ export async function initWalk(container, opts = {}) {
   { const start = LM.itemStart, end = LM.itemEnd;
     LM.itemStart = (url) => { if (!cityFile(url)) managerOther++; return start.call(LM, url); };
     LM.itemEnd = (url) => { if (!cityFile(url)) managerOther = Math.max(0, managerOther - 1); return end.call(LM, url); }; }
-  const loading = startLoading(document.querySelector('.walk-load'), { style: GFX.style ?? 'full', still, base });
+  const loading = startLoading(document.querySelector('.walk-load'), { still, base });
   let framesSince = 0, veilUp = !still, gfxChecked = still, bench = null, benchLast = null, benchFrom = null, benchSkip = 6;
   // (the look the walk was meant to open on, and the moment the loading picture is gone: nothing turns the view before it)
   let firstLook = null, stillUntil = 0;
@@ -233,7 +224,7 @@ export async function initWalk(container, opts = {}) {
         // measured again - and only then less of the world, loading again; his of 29 Nov 2026, resolution first, then
         // cuts, erring on the side of the frames. Until v0.0.184 only a frame of 55 ms or more stepped down)
         const steps = med > 33 ? 1 : 0;
-        if (steps && quality.scale > FLOOR + 1e-3 && !gfxInfo.forced && !gfxInfo.locked) {
+        if (steps && quality.scale > FLOOR + 1e-3 && !gfxInfo.locked) {
           console.info('[gfx]', Math.round(med), 'ms a frame at', gfxInfo.tier, '- the lowest resolution, measured again');
           // (its first few frames let go, as the first view's are: the card's queue, emptied by the change of size, fills
           // again before the frames come at their own pace - measured at once, a frame of 100 ms had read as one of 55)
@@ -244,7 +235,7 @@ export async function initWalk(container, opts = {}) {
         let tries = 0; try { tries = +sessionStorage.getItem('career-gfx-tries') || 0; } catch { /* (none) */ }
         // (and the world cut as far as the frames say it must be, at once: hardware.js cutFor)
         const to = steps ? cutFor(med, gfxInfo.cut) : gfxInfo.cut;
-        if (steps && to !== gfxInfo.cut && !gfxInfo.forced && !gfxInfo.locked && tries < 2) {
+        if (steps && to !== gfxInfo.cut && !gfxInfo.locked && tries < 2) {
           try { sessionStorage.setItem('career-gfx-tries', String(tries + 1)); } catch { /* (none) */ }
           rememberTier({ ...gfxInfo, cut: to, why: `measured ${Math.round(med)} ms a frame at the lowest resolution` });
           console.info('[gfx]', Math.round(med), 'ms a frame at the lowest resolution - loading again with the world of', to);
@@ -256,8 +247,8 @@ export async function initWalk(container, opts = {}) {
         }
         // (a world cut below the full one, and frames to spare: the next visit a step more of it, so a machine that was
         // only busy once is not held low for good)
-        if (!gfxInfo.forced && !gfxInfo.locked) {
-          if (med < 11 && gfxInfo.cut !== 'ultra') rememberTier({ ...gfxInfo, cut: step(gfxInfo.cut, -1), why: `${Math.round(med)} ms a frame with the world of ${gfxInfo.cut}: room to spare` });
+        if (!gfxInfo.locked) {
+          if (med < 11 && gfxInfo.cut !== 'level8') rememberTier({ ...gfxInfo, cut: step(gfxInfo.cut, -1), why: `${Math.round(med)} ms a frame with the world of ${gfxInfo.cut}: room to spare` });
           else rememberTier(gfxInfo);
         }
       }
@@ -385,8 +376,8 @@ export async function initWalk(container, opts = {}) {
   let laterDone = false;
   // (the cities made and their shaders compiled before the picture lifts, not after it: a change of graphics in the
   // book loads the walk again, and since v0.0.141 the ~50 programs the cities need were made in the seconds after the
-  // picture went away - frames of 70-160 ms, 30 of them over 100 ms in the first 3 s, measured 2026-11-21 (Full to
-  // PS1). Their making is the same work either way; here the picture hides it. CITY_WAIT is the most it may hold the
+  // picture went away - frames of 70-160 ms, 30 of them over 100 ms in the first 3 s, measured 2026-11-21 (a change
+  // of look). Their making is the same work either way; here the picture hides it. CITY_WAIT is the most it may hold the
   // picture past the first view being in; after that the walk opens and they stream as before.)
   // (v0.0.155: only when their files are in this browser's store. Over the network the wait was the whole of CITY_WAIT
   // and bought nothing: on a first visit to v0.0.154 on this PC the first view was in at 4.7 s, the picture lifted at
@@ -484,19 +475,10 @@ export async function initWalk(container, opts = {}) {
   const quality = { scale: GFX.scale, n: 0, sum: 0, skip: 120, good: 0, times: [], slow: 0, t0: 0, tried: 0, med: 0, wait: 2, rest: 2 };
   function frame() {
     const w = container.clientWidth || innerWidth, h = container.clientHeight || innerHeight;
-    if (retro) {
-      // (an older machine's picture: its own lines, the canvas itself that small and scaled up by the page - or, with the
-      // book, the canvas the screen's size and the picture in its corner, at least that many pixels: bookover.js)
-      const [W, H] = retro.size(w, h);
-      if (overLow) { renderer.setPixelRatio(Math.max(Math.min(devicePixelRatio || 1, 2), H / h, W / w)); renderer.setSize(w, h, false); }
-      else renderer.setSize(W, H, false);
-      s.resize(W, H);
-    } else {
-      renderer.setSize(w, h, false);
-      const buf = renderer.getDrawingBufferSize(new THREE.Vector2());
-      // (the screen's own size beside it: a picture drawn smaller is brought up to it edge by edge - backdrops/upscale.js)
-      s.resize(Math.max(2, Math.round(buf.x * quality.scale)), Math.max(2, Math.round(buf.y * quality.scale)), buf.x, buf.y);
-    }
+    renderer.setSize(w, h, false);
+    const buf = renderer.getDrawingBufferSize(new THREE.Vector2());
+    // (the screen's own size beside it: a picture drawn smaller is brought up to it edge by edge - backdrops/upscale.js)
+    s.resize(Math.max(2, Math.round(buf.x * quality.scale)), Math.max(2, Math.round(buf.y * quality.scale)), buf.x, buf.y);
     s.fit(0, 0, 1, w / h);
     quality.n = 0; quality.sum = 0; quality.skip = 60; quality.times.length = 0;
   }
@@ -597,17 +579,16 @@ export async function initWalk(container, opts = {}) {
     if (travelUp || !p) return;
     travelUp = true; held.clear(); vel.x = 0; vel.z = 0;
     controls?.show(false); mouseState();
-    const look = GFX.style ?? 'full', html = window.__walkLoadHTML;
+    const html = window.__walkLoadHTML;
     let el = null, pic = null;
     if (html && !still) {
       const box = document.createElement('div'); box.innerHTML = html;
       el = box.firstElementChild;
-      if (look !== 'full') el.dataset.style = look; else delete el.dataset.style;
       el.style.opacity = '0'; el.style.transition = `opacity ${TRAVEL.fade}s ease`;
       container.appendChild(el);
       el.getBoundingClientRect();
       el.style.opacity = '1';
-      pic = makeLoading(el, { style: look, base });
+      pic = makeLoading(el, { base });
     }
     trip = { p, el, pic, at: 0, most: 0, near: 0 };
     // (carried there once the picture covers the walk - its fade ended, or a moment after it should have: the jump not
@@ -880,7 +861,7 @@ export async function initWalk(container, opts = {}) {
     const b = performance.now();
     s.prerender(renderer);
     const c = performance.now();
-    if (over.low) over.showLow(() => renderer.render(stage, camera)); else renderer.render(stage, camera);
+    renderer.render(stage, camera);
     over.book(book);
     if (renderer.info.render.calls > maxCalls) maxCalls = renderer.info.render.calls;   // (the busiest frame's draws, for __walk.stats)
     const d = performance.now();
@@ -943,7 +924,7 @@ export async function initWalk(container, opts = {}) {
           // (at the lowest resolution and still under 25 a second for a while: the next visit draws less of the world -
           // as much less as the frames say, hardware.js cutFor - its resolution its parts' again, coming down as it must)
           if (med > 40 && quality.scale <= FLOOR + 1e-3) {
-            if (++quality.slow === 4 && !gfxInfo.forced && !gfxInfo.locked && gfxInfo.cut !== 'gba') {
+            if (++quality.slow === 4 && !gfxInfo.locked && gfxInfo.cut !== 'level1') {
               const to = cutFor(med, gfxInfo.cut);
               rememberTier({ ...gfxInfo, cut: to, why: `${Math.round(med)} ms a frame at the lowest resolution with the world of ${gfxInfo.cut}` });
               console.info('[gfx] still slow at the lowest resolution - the next visit draws the world of', to);
@@ -969,16 +950,16 @@ export async function initWalk(container, opts = {}) {
   await loaded;
   // ---- the book, once the scene is in (none in a still: book.js; declared with the mouse's state, above)
   if (!still && !params.has('nobook')) {
-    // (its pages at the full look's size in every look: the book is drawn at the screen's resolution - bookover.js)
-    book = makeBook({ s, base, canvas, coarse: false, pageW: 1536, aniso: cardAniso,
+    // (its pages at their full size: the book is drawn at the screen's resolution - bookover.js)
+    book = makeBook({ s, base, canvas, pageW: 1536, aniso: cardAniso,
       touch: matchMedia('(pointer: coarse)').matches,
       environment: () => s.environment(renderer),
       speed: () => Math.hypot(vel.x, vel.z),
       onTravel: (p) => travel(p),
     });
-    // (in the scene's picture: the book in colour, or its depth alone where it is drawn again over the picture at the
-    // screen's resolution - an older machine's look; the glove's cover kept wherever it is laid over the picture)
-    s.viewmodel = (r, dt) => book.render(r, dt, { paint: !over.low, cover: over.low || !!s.up });
+    // (in the scene's picture, in colour; the glove's cover kept wherever the book is laid over the picture at the
+    // screen's resolution - bookover.js)
+    s.viewmodel = (r, dt) => book.render(r, dt, { cover: !!s.up });
     book.ready.then(() => Promise.all([book.prime(renderer), over.compile()]));
   }
   container.classList.add('is-live');

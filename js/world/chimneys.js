@@ -5,10 +5,8 @@
 // A thread is a few soft puffs, each a small card turned to the eye: born at the chimney's mouth, risen and drifted by
 // its age, grown and faded with it, lit by the low sun on the side it comes from and cool in the sky's light on the
 // other. Drawn only near the walker (hardware.js smokeNear), a tile at a time; every tile's list read under the loading
-// picture and kept (v0.0.92: until then read as the walker came near and let go behind him); an older machine's
-// picture of 240 lines has none.
+// picture and kept (v0.0.92: until then read as the walker came near and let go behind him).
 import * as THREE from 'three';
-import { styleNow } from '../retro.js';
 
 const DIR = 'assets/world/cities/';
 const PUFFS = 6;                // (a thread's puffs)
@@ -63,7 +61,7 @@ void main() {
 export function buildChimneySmoke(U, { base = '', cities = ['spb', 'moscow'], near = 320 } = {}) {
   const group = new THREE.Group(); group.name = 'chimney-smoke';
   group.userData.update = () => {};
-  if (!(near > 0) || (styleNow() && styleNow().lines <= 240)) return group;
+  if (!(near > 0)) return group;
   const mat = new THREE.ShaderMaterial({
     uniforms: { uTime: U.uTime, uWindDir: U.uWindDir, uWindLevel: U.uWindLevel, uSunDir: U.uSunDir, uSunColor: U.uSunColor, uSkyColor: U.uSkyColor, uNear: { value: near } },
     vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide,

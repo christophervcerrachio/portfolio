@@ -90,7 +90,7 @@ const BROW = [[-0.334, 0.62], [0, 0.62], [0.08, 0.64], [0.16, 0.66], [0.25, 0.7]
 const ROUND = [[-Math.PI / 2, 0.66], [Math.PI, 0.64], [Math.PI / 2, 0.70]].map(([a, v]) => [a, v - 0.012]);
 export { LANDMARKS };
 const QUAD_VERT = /* glsl */`varying vec2 vUv; void main() { vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.9999, 1.0); }`;
-// (the full look's own finishing, whatever look is drawn: the book is finished so in every look - bookover.js)
+// (the picture's own finishing: the book is finished so too - bookover.js)
 export const FULL_SHOW = { sharp: 0.2, grade: [0.86, 1.08, 0.015, 0.3] };          // (sharpening; saturation, contrast, lift, vignette)
 // The landscape, drawn in linear light with its highlights kept, gets the hands' own tone mapping and exposure here,
 // then the weather's grade: a little less colour, cool shadows and warm lights, lifted blacks, a soft vignette.
@@ -102,7 +102,6 @@ uniform sampler2D uDepth; uniform float uRevZ; uniform mat4 uInvProj; uniform ma
 uniform vec3 uSunDir;
 uniform sampler2D uMistH; uniform sampler2D uMistCov; uniform vec4 uMistCore; uniform float uMist; uniform float uTime;
 uniform vec3 uMistHaze; uniform vec3 uMistSun;
-uniform vec4 uRetro; uniform vec3 uRetroLv; uniform vec4 uRetroFx;
 ${SHADOW_GLSL}
 float mHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float mNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -122,7 +121,6 @@ void main() {
   // differ a lot, so fine detail crisps without halos round the hard edges
   vec3 cC = texture2D(uPic, vUv).rgb;
   vec3 sharp = cC;
-  // (where it is off - an older machine's picture, retro.js - its four neighbours are not read at all)
   if (uSharp > 0.0) {
     vec3 cN = texture2D(uPic, vUv + vec2(0.0, uTexel.y)).rgb, cS = texture2D(uPic, vUv - vec2(0.0, uTexel.y)).rgb;
     vec3 cE = texture2D(uPic, vUv + vec2(uTexel.x, 0.0)).rgb, cW = texture2D(uPic, vUv - vec2(uTexel.x, 0.0)).rgb;
@@ -210,16 +208,6 @@ void main() {
     vec3 mistCol = uMistHaze * 0.8 + uMistSun * 0.2 * (0.06 + pow(cosM, 6.0)) * sunPart * uSunLit;
     sharp = mix(sharp, mistCol, T);
   }
-  // a 360's bloom (retro.js): what is bright spreads a soft light round it, read from the scene picture's own smaller
-  // copies, three of them each about three times wider than the last; only the light over uRetroFx.y spreads
-  if (uRetroFx.x > 0.0) {
-    vec3 bl = textureLod(uPic, vUv, 2.0).rgb * 0.3 + textureLod(uPic, vUv, 3.5).rgb * 0.4 + textureLod(uPic, vUv, 5.0).rgb * 0.3;
-    // (one pixel with no number in it spreads through every smaller copy into a black square as wide as that copy's
-    // texel - a degenerate leaf's light did, over the woods: such a pixel's bloom is left out)
-    if (any(isnan(bl)) || any(isinf(bl))) bl = vec3(0.0);
-    float lb = dot(bl, vec3(0.2126, 0.7152, 0.0722));
-    sharp += bl * (max(lb - uRetroFx.y, 0.0) / max(lb, 1e-4)) * uRetroFx.x;
-  }
   gl_FragColor = vec4(sharp, uAlpha);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -233,27 +221,6 @@ void main() {
   c *= 1.0 - uGrade.w * dot(q, q) * 2.2;
   c += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
   c = clamp(c, 0.0, 1.0);
-  // an older machine's colours (retro.js): so many levels a channel (red, green, blue: uRetroLv), their steps broken
-  // up by its own dither - the 4 x 4 pattern a PlayStation laid over every picture (its numbers), a fine grain, or the
-  // regular 4 x 4 cross-hatch of a Dreamcast's 16-bit picture (each of its pixels a hard square on the screen, so the
-  // pattern shows as it did on a VGA screen)
-  if (uRetro.w > 0.5) {
-    // (a Game Boy Advance's light drawn up first, as its pictures were made bright for its unlit screen: uRetroFx.z)
-    if (uRetroFx.z > 0.0) c = pow(c, vec3(uRetroFx.z));
-    float lr = dot(c, vec3(0.2126, 0.7152, 0.0722));
-    c = clamp(mix(vec3(lr), c, uRetro.z), 0.0, 1.0);
-    float d = 0.0;
-    ivec2 pd = ivec2(mod(floor(gl_FragCoord.xy), 4.0));
-    if (uRetro.y > 2.5) {
-      const float B[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
-      d = (B[pd.x + pd.y * 4] + 0.5) / 16.0 - 0.5;
-    } else if (uRetro.y > 1.5) d = fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
-    else if (uRetro.y > 0.5) {
-      const float M[16] = float[16](-4.0, 0.0, -3.0, 1.0, 2.0, -2.0, 3.0, -1.0, -3.0, 1.0, -4.0, 0.0, 3.0, -1.0, 2.0, -2.0);
-      d = M[pd.x + pd.y * 4] / 8.0;
-    }
-    c = clamp(floor(c * uRetroLv + 0.5 + d) / uRetroLv, 0.0, 1.0);
-  }
   gl_FragColor.rgb = c;
 }`;
 // the models, by the names the scene workflow gave them; far: only the far copy is ever needed
@@ -387,21 +354,7 @@ export class CountrysideScene {
       uSunLit: { value: 1 }, uAirSteps: { value: 16 },
       uMistH: { value: null }, uMistCov: { value: null }, uMistCore: { value: new THREE.Vector4(0, 0, 0, 0) }, uMist: { value: 1.0 },
       // (the mist lit as the land is: the air's colour and the sun's, the same objects the evening moves)
-      uMistHaze: this.U.uHaze, uMistSun: this.U.uSunColor,
-      // (an older machine's picture - retro.js, hardware.js STYLES: its colours' levels, its dither (0 none, 1 the
-      // ordered 4 x 4, 2 fine noise), its colour, whether on)
-      uRetro: { value: new THREE.Vector4(255, 0, 1, 0) }, uRetroLv: { value: new THREE.Vector3(255, 255, 255) },
-      // (a 360's bloom - its strength, the light it starts over - and a Game Boy Advance's light drawn up: retro.js)
-      uRetroFx: { value: new THREE.Vector4(0, 0.75, 0, 0) } };
-    this.retro = o.retro ?? null;
-    if (this.retro) {
-      const R = this.retro.show;
-      this.showU.uRetro.value.set(Math.max(...R.levels), R.dither, R.sat, 1); this.showU.uRetroLv.value.set(...R.levels);
-      this.showU.uRetroFx.value.set(R.bloom, 0.75, R.gamma, 0);
-      // (none of the full look's finishing: no sharpening, no shafts, no lit air, no mist, no darkened corners - those
-      // machines had none, and each is many taps a pixel)
-      this.showU.uSharp.value = 0; this.showU.uRays.value = 0; this.showU.uAir.value = 0; this.showU.uMist.value = 0; this.showU.uGrade.value.w = 0;
-    }
+      uMistHaze: this.U.uHaze, uMistSun: this.U.uSunColor };
     // (the sun's shadow pictures, shared with every material: the air's shafts read them too)
     for (const k of Object.keys(shadowUniforms())) this.showU[k] = this.U[k];
     this.showU.uSunDir = this.U.uSunDir; this.showU.uTime = this.U.uTime;
@@ -516,7 +469,7 @@ export class CountrysideScene {
     this.bridges = buildBridges(world, this.U, { base, stonesTo: G.cribStones ?? Infinity });
     this.land.add(this.bridges); this.shadow.add(this.bridges); this.shadowFar.add(this.bridges);
     // the falls and the rocks of the rapids (world/riverbits.js)
-    this.riverBits = buildRiverBits(world, this.U, base, { detail: G.style ? (G.landN >= 96 ? 2 : 1) : 3 });
+    this.riverBits = buildRiverBits(world, this.U, base, { detail: 3 });
     this.land.add(this.riverBits);
     this.shadow.add(this.riverBits); this.shadowFar.add(this.riverBits);
     // the villages, the fisherman's hut, the rusalka pond, the chapel, the post station, the kurgan (world/pois.js)
@@ -806,12 +759,12 @@ export class CountrysideScene {
    *  2560 across: on a 3440-wide screen the picture was stretched a third larger than it was drawn, and looked soft.) */
   /** The scene's picture w by h pixels; the screen's, ow by oh (when the picture is drawn smaller - hardware.js
    *  `scale` - it is brought up to the screen edge by edge, upscale.js, and the show pass's light sharpening crisps it
-   *  as it does the picture drawn full size; never in an older machine's look, whose own coarse pixels are the point). */
+   *  as it does the picture drawn full size). */
   resize(w, h, ow = w, oh = h) {
     const k = Math.min(1, 3840 / w);
     this.size = [Math.max(2, Math.round(w * k)), Math.max(2, Math.round(h * k))];
     this.out = [Math.max(2, Math.round(ow)), Math.max(2, Math.round(oh))];
-    this.up = !this.retro && (this.out[0] > this.size[0] * 1.02 || this.out[1] > this.size[1] * 1.02);
+    this.up = this.out[0] > this.size[0] * 1.02 || this.out[1] > this.size[1] * 1.02;
     if (this.rt && (this.rt.width !== this.size[0] || this.rt.height !== this.size[1])) {
       this.rt.setSize(...this.size); this.distRT.setSize(...this.size); this.look.drawn = null;
     }
@@ -847,8 +800,6 @@ export class CountrysideScene {
     const samples = Math.min(this.gfx.msaa ?? 8, renderer.capabilities.maxSamples ?? 4);
     this.rt = new THREE.WebGLRenderTarget(...this.size, { samples, depthBuffer: true, type: this.hdr ? THREE.HalfFloatType : THREE.UnsignedByteType });
     this.rt.texture.colorSpace = this.hdr ? THREE.LinearSRGBColorSpace : THREE.SRGBColorSpace;
-    // (a 360's bloom reads the picture's own smaller copies: made after every frame, for that look alone)
-    if (this.retro?.show.bloom > 0) { this.rt.texture.generateMipmaps = true; this.rt.texture.minFilter = THREE.LinearMipmapLinearFilter; }
     // (its depth kept, for the air's shafts in the show pass)
     this.rt.depthTexture = new THREE.DepthTexture(...this.size); this.rt.depthTexture.type = THREE.FloatType;
     this.showU.uDepth.value = this.rt.depthTexture;

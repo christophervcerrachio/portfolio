@@ -5,7 +5,6 @@
 // as theirs are (models.js placeCopies).
 import * as THREE from 'three';
 import { placeCopies } from '../backdrops/models.js';
-import { unforced } from '../retro.js';
 import { span, timed } from '../loadreport.js';
 import { compileView, compileShadow } from './arrive.js';
 import { ready as picturesReady } from '../pictures.js';
@@ -41,7 +40,7 @@ const SUN_NEAR = 90;
 // (an attribute's values one vertex after another. A packed model's normals come interleaved, four bytes a vertex for
 // three numbers: read three a vertex, every thinned crown's leaves were lit by their neighbours' normals and the
 // padding between them, and one pine leaf's came out (0, 0, 0) - no number in its light, nor in the cards drawn from
-// it, which the Xbox 360's bloom spread into black squares over the woods, 12 Nov 2026)
+// it, which level 6's bloom of the time spread into black squares over the woods, 12 Nov 2026)
 function packed(a) {
   if (!a.isInterleavedBufferAttribute) return a.array;
   const D = a.data.array, s = a.data.stride, o = a.offset, k = a.itemSize, out = new D.constructor(a.count * k);
@@ -564,12 +563,9 @@ export function buildWoods(world, models, U, { far, near, mid, ladder } = {}) {
     const prevRT = renderer.getRenderTarget(), prevVP = new THREE.Vector4(), prevSc = new THREE.Vector4(), scOn = renderer.getScissorTest();
     renderer.getViewport(prevVP); renderer.getScissor(prevSc);
     const prevClear = renderer.getClearColor(new THREE.Color()), prevA = renderer.getClearAlpha(), auto = renderer.autoClear;
-    // (each tree's textures read as the full look reads them, whatever the style: the pictures are drawn once and shown
-    // in the style afterwards, so every setting has the same trees. Read as a PlayStation reads, texel by texel with no
-    // smaller copies, a far leaf's alpha came and went from one pixel of the picture to the next, its cut was softened
-    // to match, the alpha left a half or less, and the crowns came out pale and half bare - 13 Nov 2026)
-    const copies = new Map();
-    const texOf = (t) => { if (!copies.has(t)) copies.set(t, unforced(t)); return copies.get(t); };
+    // (each tree's textures as its model has them: a texOf given, so the bark's uniforms are this picture's own -
+    // models.js windMaterial)
+    const texOf = (t) => t;
     for (const kk of which) {
       const [k, tone = ''] = kk.split('|'), m = models[k], look = { leafGain: TONES[tone] };
       const conifer = /^(pine|spruce)/.test(k), farParts = m.far ?? m.near;
@@ -614,7 +610,6 @@ export function buildWoods(world, models, U, { far, near, mid, ladder } = {}) {
     }
     renderer.setRenderTarget(prevRT); renderer.setViewport(prevVP); renderer.setScissor(prevSc); renderer.setScissorTest(scOn);
     renderer.setClearColor(prevClear, prevA); renderer.autoClear = auto;
-    for (const [t, c] of copies) if (c !== t) c.dispose();   // (the copies' own textures: the pictures are drawn)
     last = null;                                   // (refill at once, into the pictures)
   };
   group.userData.solidNear = () => nearList.map((t) => ({ x: t.x, z: t.z, r: (t.kind.startsWith('oak') ? 0.5 : 0.18) + t.h * 0.01 }));

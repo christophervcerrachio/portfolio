@@ -81,8 +81,8 @@ export function makeEvening({ U, show, sun, hemi, fog = () => null, hold = null,
         dayFog ??= { color: f.color.clone(), near: f.near, far: f.far };
         f.color.copy(dayFog.color).lerp(EVE_FOG.color, x); f.near = lerp(dayFog.near, EVE_FOG.near, x); f.far = lerp(dayFog.far, EVE_FOG.far, x);
       }
-      // (the finish: a little less colour, the shade cooler and the light warmer; the vignette only where the look has
-      // one - an older machine's picture has none - and the woods' mist deeper where it is drawn at all)
+      // (the finish: a little less colour, the shade cooler and the light warmer; the vignette where the picture has
+      // one, and the woods' mist deeper where it is drawn at all)
       const g = show.uGrade.value;
       g.set(lerp(dayGrade.x, EVE_GRADE.x, x), lerp(dayGrade.y, EVE_GRADE.y, x), lerp(dayGrade.z, EVE_GRADE.z, x), dayGrade.w > 0 ? lerp(dayGrade.w, EVE_GRADE.w, x) : 0);
       show.uShadowTint.value.copy(dayShade).lerp(EVE_SHADE, x); show.uLightTint.value.copy(dayLight).lerp(EVE_LIGHT, x);

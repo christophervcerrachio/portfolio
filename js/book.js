@@ -5,10 +5,9 @@
 // own); the book's leather, paper, gilt and silk from ComfyUI's tiles (assets/book/*.jpg). It is drawn into the
 // scene's own picture after the land (countryside.js prerender: viewmodel), in a sliver of the depth nearest the eye,
 // so it is always in front; it stands in the world itself, in front of the eye, so the sun and the shadows of the trees
-// and the houses fall on it as they fall on the land. The book itself at the screen's own resolution in every look
-// (18 Nov 2026): its pictures full, its corners and textures as the full look draws them, and - where the scene's
-// picture is smaller than the screen - drawn again over it at the screen's size (renderFull, bookover.js); the glove
-// stays the look's own, drawn in the picture with everything else.
+// and the houses fall on it as they fall on the land. The book itself at the screen's own resolution (18 Nov 2026): its
+// pictures full, and - where the scene's picture is smaller than the screen - drawn again over it at the screen's size
+// (renderFull, bookover.js); the glove stays the picture's own, drawn in it with everything else.
 // Held low at the right as the walker goes; right click brings it up before the face, the right page the places
 // (assets/book/places.json: dev\book\places.py; places that stand close together are one line), the left the plate leaf;
 // a printer's hand moves over both pages with the mouse from the moment the book comes up, and the line under it is
@@ -16,14 +15,13 @@
 // was all the way up). The hand is ink on the page it lies on: moved freely with the mouse, it is never drawn past that
 // page's edges - off the page it goes under the edge, and farther off it is gone (19 Nov 2026: it had been drawn whole
 // out over the book's edge and the land). A click on a place carries the walker there under the walk's own loading
-// picture, in the look in force (walk.js travel); the book is lowered under it. Right click again lowers it. With it up
+// picture (walk.js travel); the book is lowered under it. Right click again lowers it. With it up
 // the wheel brings it nearer the eyes, toward the point of the page under the hand, or back out to where the spread just
 // fits (29 Nov 2026: the wheel had zoomed the view behind it). On a touch screen a tap on the book raises it, a tap on a
 // line chooses it, a tap off the book lowers it.
 import * as THREE from 'three';
 import { gltfLoader } from './gltf.js';
 import { ready as picturesReady } from './pictures.js';
-import { unstyled } from './retro.js';
 import { receiveSun } from './backdrops/sunshadow.js';
 import { DEPTH, towardCamera } from './depthmode.js';
 import { loadFonts, drawPlaces, drawGraphics, PAGE, hit } from './bookpages.js';
@@ -35,7 +33,7 @@ const ease = (t) => t * t * (3 - 2 * t);
 const TIP = [0.99, 0.056];                           // (the manicule's fingertip in its picture, from its top left)
 
 export function makeBook(o) {
-  const { s, base = '', coarse = false } = o;
+  const { s, base = '' } = o;
   const scene = new THREE.Scene(); scene.matrixWorldAutoUpdate = true;
   const cam = new THREE.PerspectiveCamera();
   const root = new THREE.Group(); root.matrixAutoUpdate = false; scene.add(root);      // (the book in the world, in front of the eye)
@@ -44,8 +42,6 @@ export function makeBook(o) {
   const hemi = new THREE.HemisphereLight('#c2cdd8', '#98a05e', 1.35); scene.add(hemi);
   const fill = new THREE.DirectionalLight('#fff4e6', 0.5); scene.add(fill, fill.target);     // (from over the reader's shoulder)
   for (const l of [sun, hemi, fill]) l.layers.enableAll();   // (lighting the book's layer and the glove's alike: render)
-  // (the book as depth alone, where it is drawn again at the screen's resolution over the picture: render)
-  const DEPTH_ONLY = unstyled(new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide }));
   const clearTo = new THREE.Color();
   const st = { up: 0, goal: 0, cursor: new THREE.Vector2(0.25, -0.15), hover: { l: null, r: null }, ready: false,
     bob: 0, swayY: 0, swayP: 0, lastYaw: null, lastPitch: null, shown: true, distAt: null,
@@ -65,14 +61,13 @@ export function makeBook(o) {
   const cuff = [];                                   // (the cuff's end: fitUp keeps it below the window's foot)
 
   // ---- the pictures: each tile at its real size (the model's coordinates are in tiles already)
-  // (the book's pictures whatever the look: at their full size, filtered as the full look filters them - retro.js leaves a
-  // picture marked keepFilter as it is - and at the card's own anisotropy, o.aniso)
-  const full = (t) => { t.userData.keepFilter = true; t.anisotropy = o.aniso ?? THREE.Texture.DEFAULT_ANISOTROPY; return t; };
+  // (the book's pictures at their full size, and at the card's own anisotropy, o.aniso)
+  const full = (t) => { t.anisotropy = o.aniso ?? THREE.Texture.DEFAULT_ANISOTROPY; return t; };
   const tex = (name, srgb = true) => new Promise((res) => new THREE.TextureLoader().load(base + 'assets/book/' + name, (t) => {
     full(t); t.wrapS = t.wrapT = THREE.RepeatWrapping; if (srgb) t.colorSpace = THREE.SRGBColorSpace; res(t);
   }, undefined, () => res(null)));
 
-  // ---- a page's canvas: the size the look needs (a picture of 240 lines or fewer: coarse, as its own pixels)
+  // ---- a page's canvas: pageW across
   const pageW = o.pageW ?? 1536, pageH = Math.round(pageW * PAGE.h / PAGE.w);
   function canvasTex(w = pageW, h = pageH) {
     const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -127,12 +122,11 @@ export function makeBook(o) {
     [T.morocco, T.moroccoN, T.gilt, T.giltN, T.paper, T.paperN, T.silk, T.cursor, vignette, plate, J] = pics;
     places = places_.places || [];
     env = o.environment?.() ?? null;
-    // the materials, by the parts' names (book_kit.py): the book's drawn as the full look draws them, the glove's as the
-    // look draws everything (retro.js unstyled)
+    // the materials, by the parts' names (book_kit.py)
     // (wide: the book is held in the hands, so its whole surface is a few texels of the sun's pictures wide - a shadow
     //  crossing the paper then arrives as a ramp, not as metre-scaled blocks stretched by the low sun; dry: the rain
     //  never wets the book or the glove that holds it - a wall's wet patches had shown on the pages as streaks)
-    const lit = (p) => receiveSun(new THREE.MeshStandardMaterial(p), s.U, { wide: true, dry: true }), std = (p) => unstyled(lit(p));
+    const lit = (p) => receiveSun(new THREE.MeshStandardMaterial(p), s.U, { wide: true, dry: true }), std = lit;
     const M = {
       leather: std({ map: T.morocco, normalMap: T.moroccoN, normalScale: new THREE.Vector2(0.8, 0.8), roughness: 0.46, color: '#ffffff' }),
       gilt: std({ color: '#e0b062', metalness: 1, roughness: 0.3, envMap: env, envMapIntensity: 1.1 }),
@@ -186,7 +180,7 @@ export function makeBook(o) {
     // the cursor: the manicule's ink lying on the paper, its fingertip the point
     if (T.cursor) {
       T.cursor.wrapS = T.cursor.wrapT = THREE.ClampToEdgeWrapping;
-      const w = coarse ? 0.052 : 0.036, h = w * T.cursor.image.height / T.cursor.image.width;
+      const w = 0.036, h = w * T.cursor.image.height / T.cursor.image.width;
       const g = new THREE.PlaneGeometry(w, h); g.translate(-w / 2 + w * (1 - TIP[0]), -h / 2 + h * TIP[1], 0);
       cursor = new THREE.Mesh(g, std({ map: T.cursor, transparent: true, alphaTest: 0.02, roughness: 0.8, depthWrite: false, polygonOffset: true, polygonOffsetFactor: towardCamera(-2), polygonOffsetUnits: towardCamera(-4) }));
       cursor.frustumCulled = false; cursor.renderOrder = 5; cursor.visible = false; scene.add(cursor);
@@ -253,8 +247,8 @@ export function makeBook(o) {
     const t = full(new THREE.CanvasTexture(c)); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; return t;
   }
 
-  // (while the book's pictures go to the card: the card's own anisotropy, not a look's lower one - walk.js holds a look's
-  // down by what the card is made to say it can do)
+  // (while the book's pictures go to the card: the card's own anisotropy, not a level's lower one - walk.js holds a
+  // level's down by what the card is made to say it can do)
   function fullReads(renderer, fn) {
     const caps = renderer.capabilities, said = caps.getMaxAnisotropy;
     if (o.aniso) caps.getMaxAnisotropy = () => o.aniso;
@@ -271,14 +265,14 @@ export function makeBook(o) {
   function drawRight(hover = st.hover.r, lines = null) {
     if (!P.r) return;
     if (!lines || !P.rPlaces) { P.rPlaces = dists(); st.distAt = { x: s.at.x, z: s.at.z }; }
-    P.boxR = drawPlaces(P.r.g, pageW, pageH, { places: P.rPlaces, hover }, { tile: T.paper?.image, coarse });
+    P.boxR = drawPlaces(P.r.g, pageW, pageH, { places: P.rPlaces, hover }, { tile: T.paper?.image });
     const k = pageW / PAGE.w, boxes = lines && P.boxR.filter((b) => lines.includes(b.id));
     if (boxes?.length) for (const id of lines) { const b = boxes.find((q) => q.id === id); if (b) dirty(P.r, b.box[1] * k - 2, b.box[3] * k + 2, id === hover); }
     else dirty(P.r, 0, pageH);
   }
   function drawLeft() {
     if (!P.l) return;
-    P.boxL = drawGraphics(P.l.g, pageW, pageH, { vignette, plate }, { tile: T.paper?.image, coarse });
+    P.boxL = drawGraphics(P.l.g, pageW, pageH, { vignette, plate }, { tile: T.paper?.image });
     dirty(P.l, 0, pageH);
   }
 
@@ -435,9 +429,6 @@ export function makeBook(o) {
       const shown = [];
       scene.traverse((o) => { if ((o.isMesh || o.isGroup) && !o.visible) { shown.push(o); o.visible = true; } });
       cam.layers.enableAll();
-      // (and the book as depth alone: one program, whatever the part - made under the book's own lights, which its
-      // program counts though it does not use them)
-      const depthOnly = new THREE.Scene(); depthOnly.add(new THREE.Mesh(parts['page-r'].geometry, DEPTH_ONLY));
       // (made for what it is drawn into: the scene's picture where there is one - a program drawing into a picture is
       // not the one drawing onto the screen; made for the screen, the walk made them all again at the book's first draw)
       const was = renderer.getRenderTarget();
@@ -445,7 +436,7 @@ export function makeBook(o) {
       try {
         fitUp(); place(0); aim();
         if (s.rt) renderer.setRenderTarget(s.rt);
-        made = Promise.all([renderer.compileAsync(scene, cam), renderer.compileAsync(depthOnly, cam, scene)]);
+        made = renderer.compileAsync(scene, cam);
       } catch (e) { console.warn('[book] programs', e); } finally { renderer.setRenderTarget(was); }
       try { await made; } catch (e) { console.warn('[book] programs', e); }
       for (const o of shown) o.visible = false;
@@ -551,11 +542,9 @@ export function makeBook(o) {
       // (the distances kept true while it is up: drawn again when the walker has gone 100 m)
       if (st.up >= 1 && st.distAt && Math.hypot(s.at.x - st.distAt.x, s.at.z - st.distAt.z) > 100) drawRight();
     },
-    /** drawn into the scene's picture, nearest of all: countryside.js prerender. paint false: the book as depth alone
-     *  (drawn again at the screen's resolution over the picture: renderFull), so the glove behind it is hidden as ever and
-     *  nothing of a coarse book shows round the sharp one; cover: the glove's cover written into the picture's alpha (all
-     *  of it cleared first), for what lays the book over the picture (bookover.js) */
-    render(renderer, dt = 0, { paint = true, cover = false } = {}) {
+    /** drawn into the scene's picture, nearest of all: countryside.js prerender. cover: the glove's cover written into
+     *  the picture's alpha (all of it cleared first), for what lays the book over the picture (bookover.js) */
+    render(renderer, dt = 0, { cover = false } = {}) {
       if (!st.ready || !st.shown || !s.base) return;
       // (not drawn until it is made ready: made ready here if the walk has not asked - its first frames wait, not stall)
       if (!st.primed) { api.prime(renderer); return; }
@@ -564,11 +553,8 @@ export function makeBook(o) {
       const gl = renderer.getContext(), rev = DEPTH.reversed;
       gl.depthRange(rev ? 0.982 : 0.0, rev ? 1.0 : 0.018);
       // the book
-      const cursorWas = cursor?.visible;
-      if (!paint) { scene.overrideMaterial = DEPTH_ONLY; if (cursor) cursor.visible = false; }
       cam.layers.set(0);
       fullReads(renderer, () => renderer.render(scene, cam));
-      scene.overrideMaterial = null; if (cursor) cursor.visible = cursorWas;
       // the glove, in front of the book where it is
       if (cover) {
         renderer.setRenderTarget(renderer.getRenderTarget());
@@ -577,19 +563,6 @@ export function makeBook(o) {
       }
       cam.layers.set(1);
       renderer.render(scene, cam);
-      // (the book as depth alone: the glove where the book hides it drawn as well - farther than what is there, and only
-      // where the picture has no glove's cover yet, its cover left as it was - so what the look's picture shows round the
-      // book drawn at the screen's resolution is the glove going on behind it, not the land through a gap: bookover.js)
-      const g = parts['hand-r']?.material;
-      if (cover && !paint && g) {
-        const was = { depthFunc: g.depthFunc, depthWrite: g.depthWrite, blending: g.blending, blendSrc: g.blendSrc, blendDst: g.blendDst,
-          blendSrcAlpha: g.blendSrcAlpha, blendDstAlpha: g.blendDstAlpha, blendEquation: g.blendEquation, blendEquationAlpha: g.blendEquationAlpha };
-        Object.assign(g, { depthFunc: THREE.GreaterDepth, depthWrite: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
-          blendEquationAlpha: THREE.AddEquation, blendSrc: THREE.OneMinusDstAlphaFactor, blendDst: THREE.DstAlphaFactor,
-          blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
-        renderer.render(scene, cam);
-        Object.assign(g, was);
-      }
       cam.layers.enableAll();
       gl.depthRange(0, 1);
     },

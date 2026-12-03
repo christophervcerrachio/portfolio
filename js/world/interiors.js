@@ -13,7 +13,6 @@
 // the dark of the glass only; the front's own picture of the pane (its curtains, its lights) stays over it, and the
 // glass mirrors the sky the flatter it is looked along (11 Nov 2026).
 import * as THREE from 'three';
-import { styleNow } from '../retro.js';
 import { loadPicture } from '../texcap.js';
 
 const DIR = 'assets/world/cities/';
@@ -40,8 +39,6 @@ function tex(url, nearest) {
 
 /** Give a house front's material its rooms. `name`: the front's picture (facade-spb-cream ...). */
 export function interiors(mat, name, { base = '', far = 140, depth = 3.0, cut = 0, flat = false, sky = null } = {}) {
-  // (an older machine's picture of 240 lines has painted windows only: retro.js)
-  if (styleNow() && styleNow().lines <= 240) return;
   if (!mat || mat.userData.interiors || !mat.isMeshStandardMaterial) return mat;
   mat.userData.interiors = true;
   ROOMS ??= tex(base + DIR + 'rooms.jpg', false);
