@@ -636,7 +636,14 @@ vec4 pudMirror(vec3 p, vec3 r) {
 // the ground up close: ComfyUI's tiles of each ground (meadow, ploughed soil, forest floor, cart road, river bank, rock;
 // GROUND below), each at its true size, two takes of it turned and shifted in patches so its repeats never line up;
 // tinted to the land's colour there (the tile's own colour over its average), so near and far agree
-uniform highp sampler2DArray uGT; uniform float uGOn; uniform float uGM[10]; uniform vec3 uGMean[10]; uniform float uGOk[10];
+// (and an eleventh layer, not a close tile: the open ground seen from above, its brightness alone - GROUND's 'above')
+uniform highp sampler2DArray uGT; uniform float uGOn; uniform float uGM[11]; uniform vec3 uGMean[11]; uniform float uGOk[11];
+// (the light the houses' fronts facing the sun get, the scene's own sun and sky together: countryside.js _sunTown - the
+// city's ground is lit in its colour)
+uniform vec3 uSunTown;
+// (the open ground's pictures from above: how much each colour changes, red, green, blue, for a change of brightness in
+// each - measured on the pictures themselves, tools\above.py)
+const vec3 ABOVE_SPB = vec3(1.021, 1.0, 0.936), ABOVE_COB = vec3(0.987, 1.009, 0.953), ABOVE_EARTH = vec3(0.894, 1.025, 1.176);
 ${WAYS_GLSL}
 vec3 gTake(int L, vec2 p) {
   float m = uGM[L];
@@ -906,6 +913,33 @@ void main() {
     vec3 rc = texture(uGT, vec3(p / uGM[9], 9.0)).rgb / max(uGMean[9], vec3(0.02));
     c = mix(c, c * clamp(rc, vec3(0.3), vec3(2.0)), farMos);
   }
+  // the open ground from afar - the squares, the Kremlin's ground, Moscow's earth - with the wear of the ways across it,
+  // the patches laid again, the damp in its low places, the drifted sand: each kind's own photoreal picture of it from
+  // 80 m up (GROUND's 'above', its brightness about its mean: R Petersburg's setts, G Moscow's fieldstones, B Moscow's
+  // earth), laid 60 m large and again 46 m large a twelfth of a turn round, one or the other in patches of some 150 m
+  // (as the close tiles' two takes: each at its full contrast, its repeats never lining up), and stronger and fainter
+  // over a few hundred metres, so no two squares are alike. As the close tiles give out (35 to 150 m): the walker's
+  // own ground is as it was. (Until v0.0.192 the paving far off was one colour over hundreds of metres, and
+  // from the air read as a flat sheet: the cinematic's polish, item 2, 3 Dec 2026)
+  float aboveK = uGOn * uGOk[10] * townW * smoothstep(35.0, 150.0, cd);
+  if (aboveK > 0.001) {
+    vec3 a1 = texture(uGT, vec3(p / uGM[10], 10.0)).rgb;
+    vec3 a2 = texture(uGT, vec3(mat2(0.866, 0.5, -0.5, 0.866) * p / (uGM[10] * 0.77) + vec2(0.37, 0.71), 10.0)).rgb;
+    vec3 ab = mix(a1, a2, smoothstep(0.38, 0.62, vnoise(p / 157.0 + 2.9))) / max(uGMean[10], vec3(0.02));
+    // (and the same picture laid four times as large, turned again, for the patches of ten to a hundred metres that the
+    // views from high up see - whole yards and stretches of a square worn, dusted or damp alike: under 0.6 of its
+    // contrast, so the small patches lead)
+    vec3 a3 = texture(uGT, vec3(mat2(0.6, -0.8, 0.8, 0.6) * p / (uGM[10] * 4.1) + vec2(0.53, 0.19), 10.0)).rgb;
+    ab *= pow(max(a3 / max(uGMean[10], vec3(0.02)), vec3(0.05)), vec3(0.6));
+    float wEarth = mosT * earthT * (1.0 - mosW), wSpb = 1.0 - mosT;
+    float v = dot(ab, vec3(wSpb, 1.0 - wSpb - wEarth, wEarth));
+    float sw = vnoise(p / 230.0 + 1.7) * 0.65 + vnoise(p / 71.0 - 3.1) * 0.35;
+    v = clamp(1.0 + (v - 1.0) * (0.65 + 0.7 * sw), 0.55, 1.5);
+    // (its colour going with its brightness as each picture's does: ABOVE_SPB, ABOVE_COB, ABOVE_EARTH, each colour's
+    // change for a change of brightness in that picture, measured - tools\above.py)
+    vec3 slope = mix(mix(ABOVE_SPB, ABOVE_COB, mosT), ABOVE_EARTH, wEarth);
+    c *= mix(vec3(1.0), pow(vec3(v), slope), aboveK);
+  }
   if (nearK > 0.001) {
     // (the wheels' ruts: pressed in, darker, a little wet)
     // (none under the water: a way's ruts had drawn a dark line along the river's bed where a street crossed it)
@@ -987,7 +1021,29 @@ void main() {
   // (rain: the ground darker as it soaks - stone most, grass least; drizzle.js wetAt)
   float pave = clamp(max(townW, cobV), 0.0, 1.0);
   c *= 1.0 - uWet * mix(0.16, 0.38, pave);
-  vec3 lit = lightUp(c, n, 1.0, 0.0, vSun * treeShade(vW + n * 0.2 + uSunDir * 0.1));
+  float sunV = vSun * treeShade(vW + n * 0.2 + uSunDir * 0.1);
+  vec3 lit = lightUp(c, n, 1.0, 0.0, sunV);
+  // (the city's ground - its paving, Moscow's earth, and the beaches and the river's bed along its banks - in the light
+  // the houses' fronts facing the sun get: its colour (the scene's own sun and sky together, countryside.js _sunTown)
+  // at the land's sun's brightness, in place of the land's sun. The land's sun is deeper: its colour taken from sRGB
+  // twice (wind-glsl.js lin, with three.js's own conversion), near candle light, which the meadows and the woods were
+  // made in; on the paving beside cream walls it had read a saturated orange, the squares from the air one orange
+  // sheet: the cinematic's polish, item 2, 3 Dec 2026)
+  float bankK = clamp(max(max(beach * 0.9, shallow * 0.7), under), 0.0, 1.0) * (1.0 - townW);
+  float cityG = townW;
+  if (bankK > 0.0) {
+    float tX = max(textureLod(uCovB, coreUV(p + vec2(40.0, 0.0)), 0.0).r, textureLod(uCovB, coreUV(p - vec2(40.0, 0.0)), 0.0).r);
+    float tZ = max(textureLod(uCovB, coreUV(p + vec2(0.0, 40.0)), 0.0).r, textureLod(uCovB, coreUV(p - vec2(0.0, 40.0)), 0.0).r);
+    cityG = max(cityG, bankK * smoothstep(0.3, 0.6, max(tX, tZ)));
+  }
+  vec3 L3 = vec3(0.2126, 0.7152, 0.0722);
+  if (cityG > 0.0 && dot(uSunTown, L3) > 1e-3) {   // (a land with no such light given: its own sun, as before)
+    vec3 sunT = uSunTown * (dot(uSunColor, L3) / dot(uSunTown, L3));
+    // (and in the sun the stone its own colour, the photographed tile's: the paving's warm tint above is for its shade,
+    // where the evening sky's light alone had made the setts read as water)
+    vec3 own = c / mix(vec3(1.0), vec3(1.07, 1.0, 0.86), townW);
+    lit += (own * sunT - c * uSunColor) * clamp((dot(n, uSunDir) + 0.55) / 1.55, 0.0, 1.0) * sunV * cityG;
+  }
   // (and the towns' ground in shade lit by the sky's light drawn half way to a warm grey of its own brightness - the
   // light thrown back off the fronts across the street, as the walls' own shade has it (sunshadow.js streetHemi): by the
   // sky alone, at dusk, the setts in shade had read a saturated blue beside the warm walls - 23 Nov 2026)
@@ -1195,8 +1251,10 @@ function ringGeometry(n) {
 // The ground tiles, in the order the land's shader blends them (its layer), each covering m metres: meadow, ploughed
 // soil, forest floor, river bank, rock, cart road, city cobbles (the setts), the woods' debris, Moscow's street earth
 // and Moscow's fieldstone cobbles. Seamless tiles from ComfyUI's material picture and make_tile.py (art\comfy\out\pass;
-// detail-pass), at assets/world/ground/<name>.jpg.
-export const GROUND = [['meadow', 1.5], ['field-soil', 2.0], ['forest-floor', 1.5], ['bank-pebbles', 2.0], ['rock', 2.0], ['road', 3.0], ['cobble', 2.0], ['forest-debris', 1.5], ['street-earth', 3.0], ['moscow-cobbles', 1.6]];
+// detail-pass), at assets/world/ground/<name>.jpg. Then one that is not a close tile: 'above', the open ground seen from
+// 80 m up, 60 m a tile - three pictures' brightness in its three colours (dev\world\site193\tools\above.py), laid on
+// the squares and the yards from afar.
+export const GROUND = [['meadow', 1.5], ['field-soil', 2.0], ['forest-floor', 1.5], ['bank-pebbles', 2.0], ['rock', 2.0], ['road', 3.0], ['cobble', 2.0], ['forest-debris', 1.5], ['street-earth', 3.0], ['moscow-cobbles', 1.6], ['above', 60]];
 const WAYS_OFF = { uWayT: { value: null }, uWayC: { value: new THREE.Vector2(1e9, 1e9) }, uWaySpan: { value: 512 }, uWayT2: { value: null }, uWayC2: { value: new THREE.Vector2(1e9, 1e9) }, uWaySpan2: { value: 2048 } };
 /** Whether the ground's close-up tiles are in (the page holds its veil until they are). */
 export const groundLoaded = () => groundU.uGOn.value > 0.5;

@@ -368,6 +368,12 @@ export class CountrysideScene {
     const sun = new THREE.DirectionalLight(U.uSunColor.value.clone().convertLinearToSRGB(), 2.1);
     sun.position.copy(U.uSunDir.value).multiplyScalar(100);
     const hemi = new THREE.HemisphereLight(0xc2cdd8, 0x98a05e, 1.35);
+    // (the colour of the light the houses' fronts facing the sun get - the sun, and the sky and the ground half each -
+    // which the land's shader lights the city's ground in: world/terrain.js uSunTown; made again in update(), so the
+    // evening's change of these lights reaches the paving too)
+    U.uSunTown = { value: new THREE.Color() };
+    this._lights = [sun, hemi]; this._hemiMid = new THREE.Color();
+    this._sunTown();
     // (on every layer: the sun's pictures draw the land through cameras of their own layers, and lights those cameras
     // did not see made the land's lights another set for every picture - each change of set had every lit material
     // look its program up again at its next draw, some hundreds a frame in a city: 1.9 ms of an RTX 5090's frame over
@@ -1150,11 +1156,20 @@ export class CountrysideScene {
     return { gust, front, frontM, level };
   }
 
+  /** The light the houses' sunlit fronts get, as the scene's lights now have it, into uSunTown (world/terrain.js). */
+  _sunTown() {
+    if (!this.U.uSunTown || !this._lights) return;
+    const [S, H] = this._lights;
+    this.U.uSunTown.value.copy(S.color).multiplyScalar(S.intensity)
+      .add(this._hemiMid.copy(H.color).add(H.groundColor).multiplyScalar(0.5 * H.intensity));
+  }
+
   update(t) {
     const w = this.windAt(t), dt = Math.min(0.1, Math.max(0, t - (this.t ?? t)));
     this.t = t; this.dt = dt;
     this.U.uTime.value = t; this.U.uGust.value = w.gust; this.U.uFront.value = w.frontM; if (this.U.uWindLevel) this.U.uWindLevel.value = w.level;
     this.evening?.update(t);
+    this._sunTown();
     if (this.cam && this.U.uWindOrigin) this.U.uWindOrigin.value.set(this.cam.position.x, this.cam.position.z); this.U.uViewYaw.value = wrapAngle(this.look.yaw);
     this.wind = w;
     // the view eases toward where it is turned and how far zoomed (the walker's look is set outright: goal and view
