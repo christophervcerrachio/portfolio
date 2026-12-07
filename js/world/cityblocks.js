@@ -1,7 +1,8 @@
 // The two cities' blocks of houses (the plan's stage C): every block the 1830s plates hatch between their streets,
 // canals and squares, built in Blender as a ring of houses round its courtyard (dev\world\cityblocks.py reads the
 // plates, dev\world\city_blender.py builds them): house fronts from ComfyUI (through the detail pass), three storeys in
-// Petersburg's centre, two in Moscow's, a colour to each house, the painted iron roofs; and the granite embankments of
+// Petersburg's centre, two in Moscow's, a colour to each house, each roof its own paint over the painted iron
+// (roofpaint.js); and the granite embankments of
 // both cities' rivers and canals (dev\world\canals.py), their parapets in the walker's picture. The houses come a 400 m
 // tile at a time (citytiles.js), every tile of both cities read under the loading picture and kept.
 // userData.builtAt(x, z): whether a house stands there (assets/world/cities/<city>-built.png, 2 m a pixel), for the
@@ -13,6 +14,7 @@ import { interiors } from './interiors.js';
 import { openings } from './openings.js';
 import { buildFacadeRelief, CUT, reliefReach } from './facaderelief.js';
 import { plaster } from './plaster.js';
+import { roofPaint, paintWarm } from './roofpaint.js';
 import { gate, allowed, loadInTurn } from './reveal.js';
 import { tileStream } from './citytiles.js';
 import { gltfLoader } from '../gltf.js';
@@ -105,6 +107,8 @@ export function buildCityBlocks(U, { base = '', cities = ['spb', 'moscow'], extr
     { const nm = m.name || ''; if (m.map && /^front-/.test(nm)) { interiors(m, 'facade-' + nm.slice(6), { base, cut: CUT, sky: U }); openings(m, 'facade-' + nm.slice(6), { base }); if (!/timber/.test(nm)) plaster(m, { trowel: !/merchant/.test(nm) }); MATS[nm] ??= m; } }
     // (a shopfront: its windows and door openings of their own, holes near the walker where the relief builds them)
     { const nm = m.name || ''; if (m.map && /^shop-/.test(nm)) openings(m, nm, { base, cut: CUT }); }
+    // (the roofs' painted iron: each house's paint in its roof's vertices, over the picture's light - roofpaint.js)
+    if (m.name === 'roof-iron') roofPaint(m);
     receiveSun(m, U, { street: true });
   };
   for (const city of cities) {
@@ -112,7 +116,7 @@ export function buildCityBlocks(U, { base = '', cities = ['spb', 'moscow'], extr
     LM.itemStart(url);
     const library = gltfLoader().loadAsync(url).then((g) => {
       const lib = new Map();
-      g.scene.traverse((o) => { if (o.isMesh) for (const m of Array.isArray(o.material) ? o.material : [o.material]) if (m?.name && !lib.has(m.name)) { dress(m); lib.set(m.name, m); } });
+      g.scene.traverse((o) => { if (o.isMesh) for (const m of Array.isArray(o.material) ? o.material : [o.material]) if (m?.name && !lib.has(m.name)) { dress(m); lib.set(m.name, m); if (m.userData.roofPaint) paintWarm(o.geometry); } });
       // (the library's own small triangles stay in the group, hidden: the walk makes every material's shaders from
       // them before the first tile is drawn - walk.js later)
       g.scene.name = 'library-' + city; g.scene.visible = false; g.scene.traverse((o) => { o.frustumCulled = false; o.userData.noCast = true; });
