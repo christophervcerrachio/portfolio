@@ -96,7 +96,7 @@ export const FULL_SHOW = { sharp: 0.2, grade: [0.86, 1.08, 0.015, 0.3] };       
 // then the weather's grade: a little less colour, cool shadows and warm lights, lifted blacks, a soft vignette.
 const SHOW_FRAG = /* glsl */`
 uniform sampler2D uPic; uniform float uAlpha; uniform vec4 uGrade; uniform vec3 uShadowTint; uniform vec3 uLightTint;
-uniform vec2 uTexel; uniform float uSharp;
+uniform vec2 uTexel; uniform float uSharp; uniform vec4 uFilmGrade;
 uniform vec2 uSunUV; uniform float uSunVis; uniform float uRays; uniform vec3 uRayTint; uniform float uAspect;
 uniform sampler2D uDepth; uniform float uRevZ; uniform mat4 uInvProj; uniform mat4 uCamWorld; uniform float uAir; uniform float uSunLit; uniform float uAirSteps;
 uniform vec3 uSunDir;
@@ -127,6 +127,14 @@ void main() {
     vec3 mn = min(cC, min(min(cN, cS), min(cE, cW))), mx = max(cC, max(max(cN, cS), max(cE, cW)));
     vec3 amp = sqrt(clamp(mn / max(mx, vec3(1e-4)), 0.0, 1.0));
     vec3 w = -uSharp * amp;
+    // (the film's, its grade's third value 1: the sky and the land past 6 km - the depth cleared for the near world -
+    // left unsharpened. There the sharpening drew the clouds' finest shading out as a grain: on a bright day's cloud
+    // bank over Petersburg 0.52 of 255 sharpened, 0.41 not - the picture's own 8-bit floor; sharpening only what
+    // differed from its neighbours by more than 2 to 8 % of its light still left 0.52 to 0.49)
+    if (uFilmGrade.z > 0.0) {
+      float dzs = texture2D(uDepth, vUv).r; dzs = mix(dzs, 1.0 - dzs, uRevZ);
+      if (dzs >= 0.99999) w = vec3(0.0);
+    }
     sharp = clamp((cC + w * (cN + cS + cE + cW)) / (1.0 + 4.0 * w), mn, mx);
   }
   // the sun's shafts through the trees: the bright sky behind the trunks and boughs smeared toward the sun, so every
@@ -219,6 +227,13 @@ void main() {
   c = uGrade.z + c * (1.0 - uGrade.z);
   vec2 q = (vUv - 0.5) * vec2(1.0, 0.75);
   c *= 1.0 - uGrade.w * dot(q, q) * 2.2;
+  // the film's grade (its ?tune= filmGrade [strength, reach, 1: the sky unsharpened]; the walk's own frames have none):
+  // the shade opened - each pixel's light raised along a soft toe, its colour kept: black stays black, the most raised
+  // a third of the way up the reach, nothing over the reach moved and no step where it ends
+  if (uFilmGrade.w > 0.0) {
+    float y0 = max(dot(c, vec3(0.2126, 0.7152, 0.0722)), 1e-4), u = clamp(y0 / uFilmGrade.y, 0.0, 1.0);
+    c *= 1.0 + uFilmGrade.x * (1.0 - u) * (1.0 - u);
+  }
   c += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
   c = clamp(c, 0.0, 1.0);
   gl_FragColor.rgb = c;
@@ -346,6 +361,9 @@ export class CountrysideScene {
     // what the hero shows: the landscape's picture, behind the hands
     this.showU = { uPic: { value: null }, uAlpha: { value: 1 }, uTexel: { value: new THREE.Vector2(1 / 1920, 1 / 1080) }, uSharp: { value: FULL_SHOW.sharp },
       uGrade: { value: new THREE.Vector4(...FULL_SHOW.grade) },            // saturation, contrast, lift, vignette
+      // (the film's grade, its ?tune= filmGrade: [strength, reach, 1: the sky left unsharpened]; none in the walk's own
+      // frames)
+      uFilmGrade: { value: Array.isArray(this.gfx.filmGrade) ? new THREE.Vector4(+this.gfx.filmGrade[0] || 0, +this.gfx.filmGrade[1] || 0.5, +this.gfx.filmGrade[2] || 0, 1) : new THREE.Vector4(0, 0.5, 0, 0) },
       // (the evening's grade: cool in the shade, warm in the light: my picture, 8 Nov 2026)
       uShadowTint: { value: new THREE.Vector3(-0.012, 0.004, 0.026) }, uLightTint: { value: new THREE.Vector3(0.022, 0.01, -0.016) },
       uSunUV: { value: new THREE.Vector2(0.5, 0.5) }, uSunVis: { value: 0 }, uRays: { value: 1.1 },
@@ -408,7 +426,11 @@ export class CountrysideScene {
     preloadGround(base);
     const [, [world, shapes, kremlinList, ...markLists], grounds] = await Promise.all([modelsIn, worldIn, groundsIn]);
     this.models = models;
-    this.sky = new Sky(this.U, { tier, eye: EYE });
+    this.sky = new Sky(this.U, { tier, eye: EYE, film: this.gfx.skyFilm ?? 0 });   // (skyFilm: the film's sky, its ?tune=)
+    // (the sky's panorama as it stands, for the land's far air: the far land and water fade into the very colour of the
+    // sky over the horizon behind them - terrain.js FAR_AIR_GLSL. The same uniform objects: they follow it as it is
+    // drawn and resized)
+    this.U.uSkyPano = this.sky.showU.uPano; this.U.uSkyRange = this.sky.showU.uRange;
     this.skyScene.add(this.sky.mesh);
     // the true outline of everything that stands on the land (world/plans.js): the landmarks' here, from their lists,
     // before the woods plant a tree or a village is laid out; the country places' as they are set down (pois.js). The
@@ -1112,8 +1134,11 @@ export class CountrysideScene {
     const view = [Math.min(...az), Math.max(...az), Math.min(...el), Math.max(...el)];
     const mw = (view[1] - view[0]) * 0.2, mh = (view[3] - view[2]) * 0.2;
     const range = [view[0] - mw, view[1] + mw, view[2] - mh, view[3] + mh];
-    const maxPx = this.quality === 'low' ? 1.2e6 : 3.5e6;
     const need = this.size[1] / (Math.atan(T.y0) - Math.atan(T.y1));
+    // (the film's sky: the view's part at the screen's own resolution, all of it drawn for every frame - the film draws
+    // its frames one at a time)
+    if (this.sky?.film > 0) return { view, range, px: need, maxPx: 16e6, full: true, settled: true };
+    const maxPx = this.quality === 'low' ? 1.2e6 : 3.5e6;
     const px = Math.min(need, Math.sqrt(maxPx / ((range[1] - range[0]) * (range[3] - range[2]))));
     return { view, range, px, maxPx, full, settled: Math.abs(Math.log(L.zoom / L.zoomGoal)) < 0.03 };
   }

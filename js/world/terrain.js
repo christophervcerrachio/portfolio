@@ -567,10 +567,60 @@ void main() {
   gl_Position = projectionMatrix * mv;
 }`;
 
+// The air far off (6 Dec 2026, the cinematic's polish, item 4): tens of kilometres out the haze is the sky's own colour
+// at the horizon in that direction - its glow round the sun too (clouds.js clearSky at the horizon, the sun's disc
+// left out) - so the far land and water fade into the sky behind them; nearer, the air's own (uHaze, a cool grey: a
+// warm one had washed the evening's city orange). The far land had faded to uHaze, the sky behind it to uHorizon: a
+// hard line along the horizon.
+// And the haze lies low: past the near land (6 km) a layer of it hugs the ground (its density falling by e every 800 m
+// up), so a ray grazing the land to the horizon gathers it all the way - the flat land and the water fade into the sky.
+// Both only where the land lies at the eye's level or under it (skyShare): what stands a third of a degree or more
+// above it - the mountains - keeps its haze as it was, the air's own grey. Over the whole land they had washed the
+// mountains into the sky: a hundred kilometres off, the haze is nearly all of their colour, and its colour had become
+// the sky's. Nothing nearer than 6 km changes.
+const FAR_AIR_GLSL = /* glsl */`
+uniform vec3 uZenith; uniform vec3 uHorizon;
+uniform sampler2D uSkyPano; uniform vec4 uSkyRange;     // (the sky's own panorama, as it stands: clouds.js)
+// (the sky just over the horizon in the direction dh, as the sky's panorama has it - the deck's far edge, the haze, the
+// sun's glow, all of it - so the far land fades into the very colour above it; a quarter of a degree up)
+vec3 farHorizon(vec3 dh) {
+  float phi = atan(dh.x, -dh.z);
+  phi += 6.2831853 * floor((0.5 * (uSkyRange.x + uSkyRange.y) - phi) / 6.2831853 + 0.5);
+  vec2 uv = vec2((phi - uSkyRange.x) / (uSkyRange.y - uSkyRange.x), (0.004 - uSkyRange.z) / (uSkyRange.w - uSkyRange.z));
+  return texture2D(uSkyPano, vec2(fract(uv.x), clamp(uv.y, 0.0, 1.0))).rgb;
+}
+// (the share of the far air that is the sky's own colour at w: all of it on the land at the eye's level and under it -
+// the horizon - and none on what stands a third of a degree or more above it, as the eye sees it)
+float skyShare(vec3 w) {
+  vec3 dv = w - cameraPosition;
+  return 1.0 - smoothstep(0.0, 0.006, dv.y / max(length(dv.xz), 1.0));
+}
+vec3 farAir(vec3 w, float dist) {
+  vec3 dh = w - cameraPosition; dh.y = 0.0; dh = normalize(dh);
+  return mix(uHaze, farHorizon(dh), smoothstep(12000.0, 48000.0, dist) * skyShare(w));
+}
+// (the low haze's mean density along the ray from the camera to w: 1 at the ground, e^(-h / 800) at height h)
+float lowHaze(float h0, float h1) {
+  float a = max(h0, 0.0), b = max(h1, 0.0);
+  if (abs(b - a) < 1.0) return exp(-a / 800.0);
+  return 800.0 * (exp(-a / 800.0) - exp(-b / 800.0)) / (b - a);
+}
+// (how much of the low haze lies in front of w: none within 6 km, none over what stands above the eye's level)
+float lowHazeOver(float dist, vec3 w) {
+  return (1.0 - exp(-max(dist - 6000.0, 0.0) * lowHaze(cameraPosition.y, w.y) / 10000.0)) * skyShare(w);
+}
+// (the air's own haze as before, then the low haze over it, the colour of the sky at the horizon behind it)
+vec3 farHazed(vec3 c, float dist, vec3 w) {
+  c = mix(c, farAir(w, dist), 1.0 - exp(-dist / uHazeDist));
+  vec3 dh = w - cameraPosition; dh.y = 0.0;
+  return mix(c, farHorizon(normalize(dh)), lowHazeOver(dist, w));
+}`;
+
 const LAND_FRAG = /* glsl */`
 uniform vec4 uInner;            // the finer ring's square (centre x, z, half side), drawn there instead of this
 varying vec3 vW; varying float vDist; varying float vSun;
 ${WIND_GLSL}
+${FAR_AIR_GLSL}
 //@LAND
 uniform vec3 uGrassA; uniform vec3 uGrassB; uniform vec3 uField; uniform vec3 uFieldB; uniform vec3 uWood; uniform vec3 uRoad; uniform vec3 uTown; uniform vec3 uRoof;
 uniform vec3 uRock; uniform vec3 uMud; uniform vec3 uBloom; uniform vec3 uFieldC; uniform vec3 uFallow; uniform vec3 uWoodB;
@@ -1078,7 +1128,7 @@ void main() {
   // (tens of kilometres off nothing is brighter than the air in front of it: rock faces catching the sun out there came
   // out as white dashes along the horizon under the clear day's light haze)
   lit = mix(lit, min(lit, uHaze * 1.04), smoothstep(18000.0, 60000.0, d));
-  gl_FragColor = vec4(hazed(lit, d), 1.0);
+  gl_FragColor = vec4(farHazed(lit, d, vW), 1.0);
 }`;
 
 // The water (researched 8 Nov 2026: depth-based absorption, flow-mapped normals in two phases, foam by depth and by
@@ -1097,6 +1147,7 @@ const WATER_FRAG = /* glsl */`
 uniform vec4 uInner;
 varying vec3 vW; varying float vDist; varying float vSun;
 ${WIND_GLSL}
+${FAR_AIR_GLSL}
 //@LAND
 uniform vec3 uDeep; uniform vec3 uSkyTop; uniform sampler2D uFlow;
 // rings spreading where the drops fall, as the slope (x, z) of the surface at p: a grid of cells sz m across, a drop in
@@ -1199,10 +1250,14 @@ void main() {
   // where it stands - warm at evening - and, at the lowest angles, the far shore and its woods as a dark band: the rivers
   // had read as flat grey)
   float ry = max(rfl.y, 0.0);
-  vec3 sky = mix(uHaze, uSkyTop, pow(clamp(ry * 1.4, 0.0, 1.0), 0.6));
+  // (far off - open water, the gulf - it mirrors the sky at the horizon itself, and no far shore: 6 Dec 2026, the far
+  // water had ended the land in a dark line under the horizon's pale sky. Within 1.5 km as before)
+  float farW = smoothstep(1500.0, 6000.0, d);
+  vec3 low = mix(uHaze, farHorizon(normalize(vec3(rfl.x, 0.0, rfl.z))), farW);
+  vec3 sky = mix(low, uSkyTop, pow(clamp(ry * 1.4, 0.0, 1.0), 0.6));
   float sd = max(dot(normalize(rfl), uSunDir), 0.0);
   sky += uSunColor * (0.55 * pow(sd, 6.0) + 0.9 * pow(sd, 48.0)) * (0.6 + 0.4 * vSun);
-  sky = mix(sky, uHaze * vec3(0.42, 0.47, 0.40), (1.0 - smoothstep(0.0, 0.045, ry)) * 0.75);
+  sky = mix(sky, uHaze * vec3(0.42, 0.47, 0.40), (1.0 - smoothstep(0.0, 0.045, ry)) * 0.75 * (1.0 - farW));
   // (near: the world over the water mirrored where the march meets it, on the waves calmed by half - their full slope
   // broke the walls' and the bridges' images into scattered flecks)
   if (uSceneOn > 0.5 && d < 1500.0) {
@@ -1230,7 +1285,9 @@ void main() {
   c = mix(c, foamCol, foam); alpha = mix(alpha, 1.0, foam);
   // the haze over it, as over the land (premultiplied: the haze takes the water's share)
   float hz = 1.0 - exp(-d / uHazeDist);
-  c = mix(c, uHaze * alpha, hz);
+  c = mix(c, farAir(vW, d) * alpha, hz);
+  vec3 dhW = vW - cameraPosition; dhW.y = 0.0;
+  c = mix(c, farHorizon(normalize(dhW)) * alpha, lowHazeOver(d, vW));
   if (uSceneOn > 0.5) {
     // (what lies under it, seen through it - its own picture, moved a little by the waves where that is still under the
     // water, not something standing in front of it - and lit through the water's depth, colour by colour)

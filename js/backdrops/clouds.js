@@ -83,6 +83,17 @@ float noise3(vec3 x) {
   return mix(mix(mix(hash31(i), hash31(i + vec3(1, 0, 0)), f.x), mix(hash31(i + vec3(0, 1, 0)), hash31(i + vec3(1, 1, 0)), f.x), f.y),
              mix(mix(hash31(i + vec3(0, 0, 1)), hash31(i + vec3(1, 0, 1)), f.x), mix(hash31(i + vec3(0, 1, 1)), hash31(i + vec3(1, 1, 1)), f.x), f.y), f.z);
 }
+#ifdef FILM
+uniform float uFilm;  // (the film's: how many times each pixel is marched - Sky.film)
+// (the film's sky: the finest the march can tell apart where it is sampling, metres - the larger of a pixel's width
+// there and the spacing of its samples along the ray, all of the pixel's marches together; set by skyWithClouds)
+float gFilt;
+float gFoot;          // (a pixel's width a metre out, radians: set by main)
+// (an octave of the billows, frequency f a metre, as fine as the march can still tell apart there and no finer: where
+// its forms are under three samples across it is noise, not cloud, and its mean stands in its place - so the deck
+// covers as much, and kilometres off its edges are as soft as they are drawn, not a speckle)
+float octave(vec3 x, float f) { return mix(noise3(x), 0.5, smoothstep(0.33, 0.7, gFilt * f)); }
+#endif
 // the deck's shape at p: how dense (0..1), and how high up in the cloud (0 its base .. 1 its top)
 float deckShape(vec3 p, vec4 w, out float hf) {
   float base = uDeckBase + (w.b - 0.5) * 380.0;
@@ -101,7 +112,15 @@ float cloudDensity(vec3 p, out float hf) {
   if (d <= 0.0) return 0.0;
   // billows a few hundred metres across eat into the edges and the top, wisps finer still (moving with the deck)
   vec3 q = vec3(p.x + uWeatherOff.x, p.y * 1.6, p.z + uWeatherOff.y);
+#ifdef FILM
+  // (the film's sky: each octave only as fine as the march can tell apart there - octave() - and wisps a third the size
+  // of the finest billows, their mean nothing, so the deck covers as much as the walk's: what a cloud's edge holds at
+  // the film's resolution)
+  float n = noise3(q * 0.0034) * 0.6 + octave(q * 0.0105 + 7.3, 0.0105) * 0.28 + octave(q * 0.031 - 3.1, 0.031) * 0.12
+          + (octave(q * 0.093 + 11.7, 0.093) - 0.5) * 0.09;
+#else
   float n = noise3(q * 0.0034) * 0.6 + noise3(q * 0.0105 + 7.3) * 0.28 + noise3(q * 0.031 - 3.1) * 0.12;
+#endif
   return clamp((d - (n - 0.3) * 1.1 * (1.0 - 0.4 * d)) * 1.7, 0.0, 1.0);
 }
 const float SIGMA = 0.02;       // per metre, in the densest cloud
@@ -121,8 +140,16 @@ vec3 skyWithClouds(vec3 o, vec3 d, float jitter) {
   float phase = mix(hg(cosA, 0.55), hg(cosA, -0.25), 0.55);
   vec3 col = vec3(0.0); float T = 1.0, tw = 0.0, ws = 0.0;
   float dt = (t1 - t0) / float(STEPS), t = t0 + dt * jitter;
+#ifdef FILM
+  // (the march's spacing along the ray, its uFilm marches together, in the billows' horizontal measure: their vertical
+  // frequency is 1.6 times their horizontal - q in cloudDensity - and so is a pixel's height against them)
+  float along = dt / uFilm * (length(d.xz) + 1.6 * abs(d.y));
+#endif
   for (int i = 0; i < STEPS; i++) {
     vec3 p = o + d * t;
+#ifdef FILM
+    gFilt = max(1.6 * t * gFoot, along);
+#endif
     float hf, den = cloudDensity(p, hf);
     if (den > 0.003) {
       float sig = den * SIGMA;
@@ -140,9 +167,12 @@ vec3 skyWithClouds(vec3 o, vec3 d, float jitter) {
     }
     t += dt;
   }
-  // the further the cloud, the more of the air's haze is in front of it
+  // the further the cloud, the more of the air in front of it - and the air far off is the sky's own colour there, so the
+  // deck fades into the sky toward the horizon (6 Dec 2026: hazed to the air's light, a grey-brown, it had ended in a
+  // band where the march stops, 62 km out, with the clear horizon a pale strip under it)
   float tc = ws > 0.0 ? tw / ws : t1;
-  col = mix(col, hazeLight(0.55) * (1.0 - T), 1.0 - exp(-tc / (uFarHaze * 3.2)));
+  float fa = 1.0 - exp(-tc / (uFarHaze * 3.2));
+  col = mix(col, mix(hazeLight(0.55), sky, smoothstep(0.3, 0.9, fa)) * (1.0 - T), fa);
   return air.rgb + (1.0 - air.a) * (col + T * sky);
 }`;
 
@@ -153,16 +183,37 @@ ${SKY_GLSL}
 ${CLOUD_GLSL}
 uniform vec4 uRange;      // the panorama's azimuths (left, right) and elevations (bottom, top), radians
 uniform vec3 uEye;
+uniform float uSeed; uniform float uWeight;   // (the film's: which of its samples this is, and each one's share)
+uniform vec2 uTexel;                          // (the target's pixel, in its uv)
 varying vec2 vUv;
 void main() {
-  float phi = mix(uRange.x, uRange.y, vUv.x), th = mix(uRange.z, uRange.w, vUv.y);
+#ifdef FILM
+  // (the film's sky: each sample's ray through another point of its pixel - the R2 sequence over the pixel - so what is
+  // finer than a pixel, a wisp kilometres off, is averaged over the pixel instead of picked at its middle)
+  vec2 uv = vUv + (fract(vec2(0.5) + uSeed * vec2(0.7548776662, 0.5698402910)) - 0.5) * uTexel;
+#else
+  vec2 uv = vUv;
+#endif
+  float phi = mix(uRange.x, uRange.y, uv.x), th = mix(uRange.z, uRange.w, uv.y);
   vec3 d = vec3(sin(phi) * cos(th), sin(th), -cos(phi) * cos(th));
   // (each pixel's march starts at its own random point along its first step. Until 8 Nov 2026 this was interleaved
   // gradient noise, which changes mostly across x: near the horizon, where a step is a kilometre long, the deck's base
   // came out in vertical streaks. White noise per pixel leaves only a fine grain, which the screen's pixel-wide blur
   // reading the panorama smooths away.)
   float jitter = fract(sin(dot(gl_FragCoord.xy + uRange.xz * 997.0, vec2(12.9898, 78.233))) * 43758.5453);
+#ifdef FILM
+  gFoot = max((uRange.y - uRange.x) * uTexel.x * cos(th), (uRange.w - uRange.z) * uTexel.y);
+  // (the film's sky: the pixel marched uFilm times, their starts spaced evenly round its first step from its own random
+  // one - the k-th k uFilmths on - and the marches summed, each its share: each pixel's sum a march uFilm times as fine,
+  // its error what little the even spacing leaves. Two ways were tried first, on a bright day's cloud bank over
+  // Petersburg: the starts stepped on by the golden ratio, whose error fell only as the square root of the marches -
+  // 0.71 of 255 at 16, 0.52 at 64; and the same even starts for every pixel, 0.60 at 16, with the steps' own edges
+  // drawn as dotted lines along the horizon)
+  jitter = fract(jitter + uSeed / uFilm);
+  gl_FragColor = vec4(skyWithClouds(uEye, d, jitter) * uWeight, uWeight);
+#else
   gl_FragColor = vec4(skyWithClouds(uEye, d, jitter), 1.0);
+#endif
 }`;
 // the sky on screen, read from the panorama by direction (the camera's own rays). Each band of a panorama was drawn at
 // its own moment: what is read from it is carried on by the deck's drift since then (at the deck's height), so no band
@@ -219,7 +270,14 @@ void main() {
   }
   // (below the horizon the sky only shows in the sliver where the land runs out, hundreds of kilometres off: there it
   // is the haze over that land, not sky blue, or a blue line runs along the horizon)
-  c = mix(c, uHaze, smoothstep(0.0, -0.004, d.y));
+  // (the sky's own colour just over the horizon there, as the far land fades to it - terrain.js FAR_AIR_GLSL farHorizon:
+  // the haze had made a blue-grey line along it)
+  if (d.y < 0.0) {
+    vec3 d0 = normalize(vec3(d.x, 0.004 * length(d.xz), d.z));
+    vec2 h0 = panoUv(d0, uRange);
+    vec3 c0 = texture2D(uPano, vec2(uRound > 0.5 ? fract(h0.x) : h0.x, h0.y)).rgb;
+    c = mix(c, c0, smoothstep(0.0, -0.004, d.y));
+  }
   gl_FragColor = vec4(c, 1.0);
 }`;
 
@@ -320,7 +378,18 @@ class Pano {
     this.rt.scissor.set(0, b.y0, this.rt.width, b.y1 - b.y0);
     this.rt.scissorTest = true;
     renderer.setRenderTarget(this.rt);
-    renderer.render(sky.marchScene, sky.ortho);
+    if (sky.film > 0) {
+      // (the film's sky: the band cleared, then marched sky.film times, summed - the material adds what it draws. The
+      // renderer's own clearing held off meanwhile: with it on, each march cleared the one before, and the sky came out
+      // an eighth as bright)
+      const cc = renderer.getClearColor(new THREE.Color()), ca = renderer.getClearAlpha(), ac = renderer.autoClear;
+      renderer.setClearColor(0x000000, 0); renderer.clear(true, false, false); renderer.setClearColor(cc, ca);
+      renderer.autoClear = false;
+      const U = sky.marchMat.uniforms;
+      U.uWeight.value = 1 / sky.film; U.uFilm.value = sky.film;
+      U.uTexel.value.set(1 / this.rt.width, 1 / this.rt.height);
+      try { for (let k = 0; k < sky.film; k++) { U.uSeed.value = k; renderer.render(sky.marchScene, sky.ortho); } } finally { renderer.autoClear = ac; }
+    } else renderer.render(sky.marchScene, sky.ortho);
     this.rt.scissorTest = false;
     b.at = t; this.times[b.i] = t;
   }
@@ -344,12 +413,23 @@ class Pano {
  * screen. U: the scene's uniforms (with the weather's and skyUniforms()).
  */
 export class Sky {
-  constructor(U, { tier = 'high', eye = 1 } = {}) {
+  constructor(U, { tier = 'high', eye = 1, film = 0 } = {}) {
     this.tier = tier;
     this.U = U;
-    const defines = { STEPS: tier === 'high' ? 56 : 32, SHAFT_STEPS: tier === 'high' ? 9 : 5 };
-    this.marchMat = new THREE.ShaderMaterial({ uniforms: { ...U, uRange: { value: new THREE.Vector4() }, uEye: { value: new THREE.Vector3(0, eye, 0) } },
+    // (film: the film's sky - each pixel marched that many times, each through another point of the pixel and from
+    // another start along the ray, and averaged; twice the steps a ray and the most the shafts take, its billows only as
+    // fine as the frame can show and finer wisps (FILM); for frames drawn one at a time, never the walk's own:
+    // hardware.js has no such setting, the film's ?tune= gives it (dev\film\film.js SKY_FILM). 0: the walk's sky)
+    this.film = Math.max(0, Math.round(film) || 0);
+    const defines = this.film > 0 ? { STEPS: 112, SHAFT_STEPS: 12, FILM: 1 }
+      : { STEPS: tier === 'high' ? 56 : 32, SHAFT_STEPS: tier === 'high' ? 9 : 5 };
+    this.marchMat = new THREE.ShaderMaterial({ uniforms: { ...U, uRange: { value: new THREE.Vector4() }, uEye: { value: new THREE.Vector3(0, eye, 0) },
+      uSeed: { value: 0 }, uWeight: { value: 1 }, uTexel: { value: new THREE.Vector2(1, 1) }, uFilm: { value: Math.max(1, this.film) } },
       vertexShader: QUAD_VERT, fragmentShader: MARCH_FRAG, defines, depthTest: false, depthWrite: false });
+    if (this.film > 0) {
+      Object.assign(this.marchMat, { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor,
+        blendDst: THREE.OneFactor, blendEquationAlpha: THREE.AddEquation, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor });
+    }
     this.march = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.marchMat);
     this.march.frustumCulled = false;
     this.marchScene = new THREE.Scene(); this.marchScene.add(this.march);
@@ -427,7 +507,9 @@ export class Sky {
     if (F && F.fresh) {
       if (want.full) for (const b of F.bands) F.draw(this, renderer, b, t);
       else F.draw(this, renderer, F.due(t, [0, 1]), t);
-      U.uInsetMix.value = Math.min(1, U.uInsetMix.value + dt * 5);
+      // (the film's: shown at once - its frames are drawn with the walk's clock held, and a fade by the frame's time
+      // never came in)
+      U.uInsetMix.value = this.film > 0 ? 1 : Math.min(1, U.uInsetMix.value + dt * 5);
     }
     renderer.setRenderTarget(prev);
   }
