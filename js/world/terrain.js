@@ -1027,6 +1027,36 @@ void main() {
     vec3 slope = mix(mix(ABOVE_SPB, ABOVE_COB, mosT), ABOVE_EARTH, wEarth);
     c *= mix(vec3(1.0), pow(vec3(v), slope), aboveK);
   }
+  // the open grounds of the 1830s worn and used (site197, item 11): trodden earth over the carts' tracks across each
+  // square between its ways in, uneven along them; sand drifted over the paving in patches; dung and straw where the
+  // carts stood; small ragged puddles in the trodden ground, dark, the sky's grey in them. Written into cover-b's blue
+  // (the meadow's bloom, which the paving covers, so free in the full town: kept under 0.55 there) - 0.65 a worn
+  // ground, up to 1.0 on its tracks (dev\world\site197\tools\worn197.py): no texture unit more, the card's sixteen
+  // being all in use. The cover's 8 m texels make the tracks of a busy square one trodden field, so they are drawn as
+  // ground, not as lines; the puddles 2 to 4 m and ragged, in the trodden ground alone (one size of 13 m had read from
+  // the air as big dark ovals, 8 Dec 2026)
+  if (townW > 0.01) {
+    {
+      float wk = smoothstep(0.58, 0.64, B.b) * smoothstep(0.95, 0.98, B.r) * townW;
+      if (wk > 0.01) {
+        float lumW = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        float tv = clamp((B.b - 0.66) / 0.34, 0.0, 1.0);
+        float tk = smoothstep(0.35, 0.9, tv + 0.25 * (vnoise(p / 9.0 + 1.3) - 0.5)) * wk;
+        float te = tk * (0.45 + 0.55 * vnoise(p / 4.0 - 2.1) * vnoise(p / 1.6 + 6.0));
+        c = mix(c, c * vec3(0.76, 0.69, 0.6), te * 0.8);
+        float sandW = smoothstep(0.62, 0.85, vnoise(p / 13.0 - 4.4) * 0.7 + vnoise(p / 4.0 + 2.2) * 0.3) * wk;
+        c = mix(c, vec3(lumW) * vec3(1.14, 1.03, 0.82), sandW * 0.22);
+        float stood = smoothstep(0.45, 0.75, vnoise(p / 38.0 + 2.0)) * wk;
+        float straw = smoothstep(0.74, 0.86, vnoise(p / 1.9 + 11.0)) * stood;
+        c = mix(c, vec3(lumW) * vec3(1.35, 1.15, 0.62), straw * 0.6);
+        float dung = smoothstep(0.82, 0.9, vnoise(p / 1.1 - 5.0)) * stood;
+        c = mix(c, c * vec3(0.55, 0.48, 0.42), dung * 0.75);
+        vec2 wq = p / 2.6 + 1.4 * vec2(vnoise(p / 7.0 + 7.0), vnoise(p / 7.0 - 3.0));
+        float pud = smoothstep(0.84, 0.89, vnoise(wq) * 0.75 + vnoise(p / 19.0 + 4.0) * 0.25 + 0.08 * tk) * tk;
+        c = mix(c, c * vec3(0.5, 0.55, 0.62) + vec3(0.015, 0.02, 0.028), pud * 0.85);
+      }
+    }
+  }
   if (nearK > 0.001) {
     // (the wheels' ruts: pressed in, darker, a little wet)
     // (none under the water: a way's ruts had drawn a dark line along the river's bed where a street crossed it)
