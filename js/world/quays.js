@@ -56,8 +56,10 @@ export function makeFloor(parts) {
 }
 
 /** The land's own look on a surface of given triangles: the finest ring's shaders - the vertex shader taking the points
- *  where they stand, the slope from the surface itself (the land's own, under it, is the dip's). Null if the land's
- *  shaders are not as this reads them. */
+ *  where they stand, the slope from the surface itself (the land's own, under it, is the dip's), and its own height for
+ *  its colours and shadows (LAND_PATCH: terrain.js reads the land's own height under a ring's mesh, which here is the
+ *  dip's - the street had been painted the bed's mud and sand from its kerb out). Null if the land's shaders are not as
+ *  this reads them. */
 export function landPatchMaterial(land) {
   const m0 = land?.rings?.[0]?.land?.material;
   if (!m0) return null;
@@ -72,7 +74,7 @@ export function landPatchMaterial(land) {
     uniforms: { ...m0.uniforms, uInner: { value: new THREE.Vector4(0, 0, 0, 0) }, uScale: { value: 1 }, uCenter: { value: new THREE.Vector2() } },
     vertexShader: vs.slice(0, at) + 'void main() {\n  vW = position;\n  vSun = sunThrough(vW);\n  vec4 mv = viewMatrix * vec4(vW, 1.0);\n  vDist = -mv.z;\n  gl_Position = projectionMatrix * mv;\n}',
     fragmentShader: fs0.slice(0, from) + 'vec3 n = normalize(cross(dFdx(vW), dFdy(vW))); if (n.y < 0.0) n = -n;' + fs0.slice(to + slope.length),
-    defines: { ...(m0.defines ?? {}) }, glslVersion: m0.glslVersion,
+    defines: { ...(m0.defines ?? {}), LAND_PATCH: '' }, glslVersion: m0.glslVersion,
   });
 }
 

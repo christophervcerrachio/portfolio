@@ -3,7 +3,9 @@
 // plates, dev\world\city_blender.py builds them): house fronts from ComfyUI (through the detail pass), three storeys in
 // Petersburg's centre, two in Moscow's, a colour to each house, each roof its own paint over the painted iron
 // (roofpaint.js); and the granite embankments of
-// both cities' rivers and canals (dev\world\canals.py), their parapets in the walker's picture. The houses come a 400 m
+// both cities' rivers and canals (dev\world\canals.py), their parapets in the walker's picture. (Since v0.0.195 the
+// walls are mitred where they turn, laid along a smooth line: spb-embankments-joints.glb, which had closed the old
+// walls' corners, is gone.) The houses come a 400 m
 // tile at a time (citytiles.js), every tile of both cities read under the loading picture and kept.
 // userData.builtAt(x, z): whether a house stands there (assets/world/cities/<city>-built.png, 2 m a pixel), for the
 // walker, who goes along the streets and into the courtyards' gates no further than their walls.
@@ -55,7 +57,7 @@ export function packBits(px, over) {
   return bits;
 }
 
-export function buildCityBlocks(U, { base = '', cities = ['spb', 'moscow'], extras = ['spb-embankments.glb', 'spb-embankments-joints.glb', 'moscow-embankments.glb'], far = Infinity, relief: reliefNear = 380, tiles = 1200, changed = null, heightAt = null, ground = null, merge = 0 } = {}) {
+export function buildCityBlocks(U, { base = '', cities = ['spb', 'moscow'], extras = ['spb-embankments.glb', 'moscow-embankments.glb'], far = Infinity, relief: reliefNear = 380, tiles = 1200, changed = null, heightAt = null, ground = null, merge = 0 } = {}) {
   reliefReach(reliefNear);
   // (the relief built farther out than it is drawn - RELIEF_AHEAD m: a street's mouldings and open windows are made
   // before they come into the view, never made as it comes on them; facaderelief.js)

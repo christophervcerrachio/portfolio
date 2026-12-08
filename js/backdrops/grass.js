@@ -117,8 +117,11 @@ void main() {
     float pick = fract(rank * 7.31 + 0.137);
     if (fieldW > 0.0 && fs.x < 2.5 && pick < fieldW * smoothstep(0.03, 0.12, fs.y) * smoothstep(0.97, 0.88, fs.y)) kind = 1.0 + fs.x;
     else if (fs.x > 2.5 && fieldW > 0.5) tall = 0.6;
-    // (reeds only by still or slow water: never in a mountain stream's run, where the current would take them)
-    else if (A.b > 0.55 && A.b < 0.98 && pick < (A.b - 0.55) * 1.6 && length(textureLod(uFlow, uv, 0.0).rg - 0.5) * 6.0 < 0.35) kind = 4.0;
+    // (reeds only by still or slow water: never in a mountain stream's run, where the current would take them; and
+    // never in a town's water - a city's banks are its quays and its paving down to the water, and where a bank is laid
+    // as a slope its shallows had stood thick with reeds in front of the palaces: a reed, unlike a blade, is not stopped
+    // by the town's cover below)
+    else if (A.b > 0.55 && A.b < 0.98 && B.r < 0.3 && pick < (A.b - 0.55) * 1.6 && length(textureLod(uFlow, uv, 0.0).rg - 0.5) * 6.0 < 0.35) kind = 4.0;
     else if (forestW > 0.0 && fract(rank * 5.71 + 0.31) < forestW) {
       kind = 7.0;
       float patchF = smoothstep(0.3, 0.62, vnoise(xz * 0.11) * 0.75 + vnoise(xz * 0.55) * 0.35);

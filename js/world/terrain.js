@@ -589,6 +589,15 @@ vec3 farHorizon(vec3 dh) {
   vec2 uv = vec2((phi - uSkyRange.x) / (uSkyRange.y - uSkyRange.x), (0.004 - uSkyRange.z) / (uSkyRange.w - uSkyRange.z));
   return texture2D(uSkyPano, vec2(fract(uv.x), clamp(uv.y, 0.0, 1.0))).rgb;
 }
+// (the sky in the direction d, as the sky's panorama has it - its clouds, its haze, the sun's glow, the evening's
+// colours - no lower than the horizon's quarter of a degree, the top of the panorama above its range: what the water
+// mirrors, v0.0.195; it had mirrored a haze rising to a fixed pale blue, and lay navy under a pink evening sky)
+vec3 skyAt(vec3 d) {
+  float phi = atan(d.x, -d.z), th = max(asin(clamp(d.y, -1.0, 1.0)), 0.004);
+  phi += 6.2831853 * floor((0.5 * (uSkyRange.x + uSkyRange.y) - phi) / 6.2831853 + 0.5);
+  vec2 uv = vec2((phi - uSkyRange.x) / (uSkyRange.y - uSkyRange.x), (th - uSkyRange.z) / (uSkyRange.w - uSkyRange.z));
+  return texture2D(uSkyPano, vec2(fract(uv.x), clamp(uv.y, 0.0, 1.0))).rgb;
+}
 // (the share of the far air that is the sky's own colour at w: all of it on the land at the eye's level and under it -
 // the horizon - and none on what stands a third of a degree or more above it, as the eye sees it)
 float skyShare(vec3 w) {
@@ -821,20 +830,48 @@ void main() {
   bare = clamp(bare + (vnoise(p / 23.0) - 0.5) * 0.5 * bare * (1.0 - bare), 0.0, 1.0);
   c = mix(c, uRock * (0.85 + 0.3 * vnoise(p / 4.0)), bare);
   float wc = waterCode(p);
-  float under = wc > 0.5 ? smoothstep(0.0, 1.5, wc * 0.5 - 20.0 - vW.y + 0.4) : 0.0;
+  // (the land's own height for its colours by the water - the bed, the beach, the paving giving out: a far ring's mesh,
+  // its points 16 to 64 m apart, runs straight between them across a bank 8 to 16 m wide and lies at the water's level
+  // or under it where the land is dry, and the bed's colour had been laid there - a row of dark wedges along every far
+  // bank; near, the mesh and the land are one. The core's own height first, one read: where it lies a metre or more
+  // under the water's level, inside the core's rim, the land is the bed whatever the fine relief adds; landH, as the
+  // water reads it for its own edge, where the land may stand dry and over the rim, where the far land takes over)
+  // (a surface laid over the land with these shaders - the quays' streets, quays.js LAND_PATCH - is its own height:
+  // none of this, nor the shadows' search below, for it. Read at the land under it, a quay's street over the dip behind
+  // its wall had been painted the bed's mud and sand from its kerb out, the river's bends most: the setts short of the
+  // footway)
+  float hC = vW.y, hP = vW.y, uX = 1.0, fX = 1.0;     // (hP: the land's own height at p, where it is read)
+#ifndef LAND_PATCH
+  if (wc > 0.5) {
+    vec2 uvK = coreUV(p); float hK = textureLod(uH, uvK, 0.0).r;
+    hC = (hK < wc * 0.5 - 21.0 && coreEdge(uvK) >= 1.0) ? hK : landH(p);
+    hP = hC;
+    // (and where the eye's ray, on its way here, crossed the water's level over dry land, that land is what the eye
+    // meets: a coarse ring's point by the water takes the lowest ground round it, so its mesh lies under a bank's edge
+    // and a canal's bed runs on under the bank; the water is not drawn where its level lies under dry land, and the
+    // eye had looked through the bank onto the bed beyond its edge - a dark wedge along the near bank of a canal)
+    float lvl = wc * 0.5 - 20.0;
+    if (vW.y < lvl && cameraPosition.y > lvl) {
+      vec3 ray = vW - cameraPosition;
+      float hW = landH(cameraPosition.xz + ray.xz * ((lvl - cameraPosition.y) / ray.y));
+      if (hW > lvl) { hC = max(hC, hW); uX = (lvl - cameraPosition.y) / ray.y; fX = lvl - hW; }
+    }
+  }
+#endif
+  float under = wc > 0.5 ? smoothstep(0.0, 1.5, wc * 0.5 - 20.0 - hC + 0.4) : 0.0;
   c = mix(c, uMud, max(under, wet > 0.95 ? 0.6 : 0.0));
   // (a canal's or a river's bed: silt in drifts, darker in its hollows, under the shingle near the banks)
   if (under > 0.0) { float silt = vnoise(p * 0.13 + 2.2) * 0.6 + vnoise(p * 0.55 - 1.7) * 0.4; c *= mix(vec3(1.0), vec3(0.7, 0.73, 0.68), under * smoothstep(0.42, 0.72, silt)); }
   // the beach: sand and pebbles a few metres up from the water's edge, the wet line darker; the shallows sandy too
-  float beach = cd < 450.0 ? beachAt(p, vW.y, 3) * (1.0 - smoothstep(300.0, 450.0, cd)) : 0.0;
-  float shallow = under * (1.0 - smoothstep(0.2, 1.2, wc * 0.5 - 20.0 - vW.y));
+  float beach = cd < 450.0 ? beachAt(p, hC, 3) * (1.0 - smoothstep(300.0, 450.0, cd)) : 0.0;
+  float shallow = under * (1.0 - smoothstep(0.2, 1.2, wc * 0.5 - 20.0 - hC));
   // (a river beach as it is: grey-buff sand and fine shingle, darker and greyer where the water has wet it, mottled at
   // several sizes - not one flat orange)
   float wl_ = wc * 0.5 - 20.0;
   float sn = vnoise(p * 0.21) * 0.45 + vnoise(p * 0.9 + 4.1) * 0.35 + vnoise(p * 3.7 - 2.3) * 0.2;
   vec3 sand = mix(vec3(0.47, 0.45, 0.39), vec3(0.6, 0.57, 0.5), sn);
   sand = mix(sand, vec3(0.38, 0.37, 0.34), smoothstep(0.62, 0.8, vnoise(p * 0.45 + 9.7)) * 0.55);   // (shingle in drifts)
-  float wetS = wc > 0.5 ? 1.0 - smoothstep(0.05, 0.55, vW.y - wl_ + (vnoise(p * 0.6) - 0.5) * 0.15) : 0.0;
+  float wetS = wc > 0.5 ? 1.0 - smoothstep(0.05, 0.55, hC - wl_ + (vnoise(p * 0.6) - 0.5) * 0.15) : 0.0;
   sand *= 1.0 - 0.32 * wetS;
   c = mix(c, sand, max(beach * 0.9, shallow * 0.7));
   // roads of beaten earth, towns of roofs and yards
@@ -847,7 +884,7 @@ void main() {
   float wyE = smoothstep(0.25, 0.75, wy.r + (fray - 0.5) * 0.18);   // (a soft, slightly ragged edge; the width stays the same)
   float roadV = mix(smoothstep(0.35, 0.75, road), clamp(wyE + wy.g, 0.0, 1.0), nearW);
   float cobV = wy.g * nearW;
-  if (wc > 0.5) cobV *= smoothstep(wc * 0.5 - 20.0 + 0.62, wc * 0.5 - 20.0 + 0.72, vW.y);   // (the streets' setts too)
+  if (wc > 0.5) cobV *= smoothstep(wc * 0.5 - 20.0 + 0.62, wc * 0.5 - 20.0 + 0.72, hC);   // (the streets' setts too)
   roadV *= 1.0 - smoothstep(0.0, 0.25, under);   // (no way drawn on the bed under the water: the bridges carry them over)
   // (Moscow's lanes, squares and yards beaten earth and sand, as the period's pictures show them, and its streets beyond
   // the Garden Ring; its main streets inside the ring cobbled with fieldstones, the ways' own cobbles here (paths.js) -
@@ -887,7 +924,7 @@ void main() {
   // last of them)
   // (from 0.15 to 0.6 m over the water: the quays behind the canals' walls stand a metre over it, and at 0.45..0.95 the
   // sand had come up through their paving)
-  if (wc > 0.5) townW *= smoothstep(wc * 0.5 - 20.0 + 0.15, wc * 0.5 - 20.0 + 0.6, vW.y + (vnoise(p * 0.8) - 0.5) * 0.35 + (vnoise(p * 3.3) - 0.5) * 0.15);
+  if (wc > 0.5) townW *= smoothstep(wc * 0.5 - 20.0 + 0.15, wc * 0.5 - 20.0 + 0.6, hC + (vnoise(p * 0.8) - 0.5) * 0.35 + (vnoise(p * 3.3) - 0.5) * 0.15);
   vec3 setts = (uGOk[6] > 0.5 ? uGMean[6] : uTown) * (0.92 + 0.12 * vnoise(p * 0.05));
   // (Moscow's streets, squares and yards of beaten earth and sand, as the period's pictures show them - Nikolskaya
   // street, a monastery's square, Strastnaya square: paved only inside the Kremlin and on Red Square, with the
@@ -1030,14 +1067,14 @@ void main() {
     macro = mix(macro, vec3(1.0), max(cobV, townW));   // (Moscow's earth streets too: no grass blotches on them)
     // (nor on the beaches, the shallows and the river's bed: the meadow's blades, laid 37 m large, read there as giant
     // sticks)
-    float nearW_ = wc > 0.5 ? 1.0 - smoothstep(1.0, 2.5, vW.y - (wc * 0.5 - 20.0)) : 0.0;   // (any ground near a water's level)
+    float nearW_ = wc > 0.5 ? 1.0 - smoothstep(1.0, 2.5, hC - (wc * 0.5 - 20.0)) : 0.0;   // (any ground near a water's level)
     macro = mix(macro, vec3(1.0), clamp(max(max(under, nearW_), max(beach, wet > 0.95 ? 1.0 : 0.0)), 0.0, 1.0));
     c = mix(c, c * clamp(macro, vec3(0.55), vec3(1.5)), 0.6 * farK);
     float e2 = 4.0 + cd * 0.004;
     float f0 = vnoise(p / 23.0) * 0.65 + vnoise(p / 7.0) * 0.35;
     float fx = vnoise((p + vec2(e2, 0.0)) / 23.0) * 0.65 + vnoise((p + vec2(e2, 0.0)) / 7.0) * 0.35;
     float fz = vnoise((p + vec2(0.0, e2)) / 23.0) * 0.65 + vnoise((p + vec2(0.0, e2)) / 7.0) * 0.35;
-    n = normalize(n + vec3(f0 - fx, 0.0, f0 - fz) * (2.2 / e2) * 4.0 * farK * (1.0 - 0.85 * cobV) * (1.0 - 0.7 * clamp(max(under, beach), 0.0, 1.0)) * (wc > 0.5 ? smoothstep(1.0, 2.5, vW.y - (wc * 0.5 - 20.0)) * 0.7 + 0.3 : 1.0));   // (the paving flat: no hummocks)
+    n = normalize(n + vec3(f0 - fx, 0.0, f0 - fz) * (2.2 / e2) * 4.0 * farK * (1.0 - 0.85 * cobV) * (1.0 - 0.7 * clamp(max(under, beach), 0.0, 1.0)) * (wc > 0.5 ? smoothstep(1.0, 2.5, hC - (wc * 0.5 - 20.0)) * 0.7 + 0.3 : 1.0));   // (the paving flat: no hummocks)
   }
   // the high mountains: alpine meadow low, then bare rock in bands and screes, snow above its line and in the gullies,
   // none on the steepest faces (the main range, tens of kilometres off; the KMV's own hills never reach it)
@@ -1071,7 +1108,48 @@ void main() {
   // (rain: the ground darker as it soaks - stone most, grass least; drizzle.js wetAt)
   float pave = clamp(max(townW, cobV), 0.0, 1.0);
   c *= 1.0 - uWet * mix(0.16, 0.38, pave);
-  float sunV = vSun * treeShade(vW + n * 0.2 + uSunDir * 0.1);
+  // (the shadows read at the land's own height: a far ring's mesh lying under it by a wall - a point of the ring in the
+  // wall's dug texel - had been read inside the wall's own shadow, the wall standing from the bed, and a black wedge lay
+  // across the ring's triangle beyond the quay's street; near, the two are one. By the water its height as above; in a
+  // town the core's, which is the land's own there - no fine relief in its streets. And read at the point of the land
+  // the eye meets, back along its ray: the ray under the land at the mesh's point (or where it crossed the water's
+  // level over dry land, above), over it where it comes down to that height or a few steps nearer the eye, and the
+  // meeting found between the two by false position. Read under the mesh's own point, out over a canal beyond a
+  // bank's edge, the quay's shadows had lain on the bank in a row of dashes; at that height alone, short of a quay's
+  // top standing over its street, its parapet's shadow in dots along it; stepped along the ray by the ray's own slope
+  // alone, at a wall's steep foot the step had run on past the meeting, into the canal beyond)
+  float hS = max(vW.y, hC);
+#ifndef LAND_PATCH
+  if (B.r > 0.3) { float hT = textureLod(uH, uv, 0.0).r; hS = max(hS, hT); if (wc <= 0.5) hP = hT; }
+#endif
+  vec3 eyeP = vec3(vW.x, hS, vW.z);
+#ifndef LAND_PATCH
+  if (hS > vW.y + 0.05 && cameraPosition.y > hS + 0.05) {
+    vec3 ry = vW - cameraPosition;
+    float uB = 1.0, fB = vW.y - hP;           // (u along the ray from the eye; f, the ray's height over the land)
+    if (fB >= 0.0) { uB = uX; fB = fX; }
+    if (fB < 0.0) {
+      float uA = (cameraPosition.y - hS) / (cameraPosition.y - vW.y), fA = 0.0, st = 2.0 / length(ry);
+      for (int k = 0; k < 6; k++) {
+        vec3 q = cameraPosition + ry * uA; fA = q.y - landH(q.xz);
+        if (fA > 0.0) break;
+        uB = uA; fB = fA; uA = max(uA - st, 0.0);
+      }
+      if (fA > 0.0) {
+        float gA = fA, gB = fB, side = 0.0;   // (g: the ends' f as false position weighs them, halved when kept twice)
+        for (int k = 0; k < 3; k++) {
+          float uM = uB - gB * (uB - uA) / (gB - gA);
+          vec3 q = cameraPosition + ry * uM; float fM = q.y - landH(q.xz);
+          if (fM > 0.0) { uA = uM; fA = fM; gA = fM; if (side > 0.5) gB *= 0.5; side = 1.0; }
+          else { uB = uM; fB = fM; gB = fM; if (side < -0.5) gA *= 0.5; side = -1.0; }
+        }
+        bool nearA = abs(fA) < abs(fB);
+        eyeP = cameraPosition + ry * (nearA ? uA : uB); eyeP.y -= nearA ? fA : fB;
+      }
+    }
+  }
+#endif
+  float sunV = vSun * treeShade(eyeP + n * 0.2 + uSunDir * 0.1);
   vec3 lit = lightUp(c, n, 1.0, 0.0, sunV);
   // (the city's ground - its paving, Moscow's earth, and the beaches and the river's bed along its banks - in the light
   // the houses' fronts facing the sun get: its colour (the scene's own sun and sky together, countryside.js _sunTown)
@@ -1253,10 +1331,8 @@ void main() {
   // (far off - open water, the gulf - it mirrors the sky at the horizon itself, and no far shore: 6 Dec 2026, the far
   // water had ended the land in a dark line under the horizon's pale sky. Within 1.5 km as before)
   float farW = smoothstep(1500.0, 6000.0, d);
-  vec3 low = mix(uHaze, farHorizon(normalize(vec3(rfl.x, 0.0, rfl.z))), farW);
-  vec3 sky = mix(low, uSkyTop, pow(clamp(ry * 1.4, 0.0, 1.0), 0.6));
-  float sd = max(dot(normalize(rfl), uSunDir), 0.0);
-  sky += uSunColor * (0.55 * pow(sd, 6.0) + 0.9 * pow(sd, 48.0)) * (0.6 + 0.4 * vSun);
+  // (the sky itself, where the mirrored ray goes - v0.0.195)
+  vec3 sky = skyAt(rfl);
   sky = mix(sky, uHaze * vec3(0.42, 0.47, 0.40), (1.0 - smoothstep(0.0, 0.045, ry)) * 0.75 * (1.0 - farW));
   // (near: the world over the water mirrored where the march meets it, on the waves calmed by half - their full slope
   // broke the walls' and the bridges' images into scattered flecks)
@@ -1273,8 +1349,14 @@ void main() {
   vec2 along = speed > 0.05 ? vel / speed : wd;
   vec2 fq = vec2(dot(p, along) * 0.35 - uTime * speed * 0.35, dot(p, vec2(-along.y, along.x)) * 1.6);
   float froth = vnoise(fq * 2.0) * 0.6 + vnoise(fq * 5.0 + 3.1) * 0.4;
-  float lap = vnoise(p * 2.3 + vec2(uTime * 0.25, 0.0)) * 0.6 + vnoise(p * 6.1 - uTime * 0.3) * 0.4;
-  float shoreFoam = smoothstep(0.16, 0.02, depth) * smoothstep(0.5, 0.85, lap) * 0.4;
+  // (the lapping's pattern and the line it lies in, as fine as the pixel can show them: each of its two noises given its
+  // mean where its waves come under two pixels, the pattern then its mean share of foam, and the line widened by its
+  // own change across the pixel and dimmed as much - the line from above had been a row of single white pixels)
+  float fw = max(length(dFdx(p)), length(dFdy(p)));
+  float a2 = 1.0 - smoothstep(0.12, 0.35, fw), a6 = 1.0 - smoothstep(0.04, 0.12, fw);
+  float lap = mix(0.5, vnoise(p * 2.3 + vec2(uTime * 0.25, 0.0)), a2) * 0.6 + mix(0.5, vnoise(p * 6.1 - uTime * 0.3), a6) * 0.4;
+  float fd = fwidth(depth);
+  float shoreFoam = smoothstep(0.16 + fd, 0.02, depth) * (0.14 / (0.14 + fd)) * mix(0.12, smoothstep(0.5, 0.85, lap), a2) * 0.4;
   // (foam only where it can be seen as foam: kilometres off its streaks are smaller than a pixel and flicker as white
   // dashes along the horizon)
   float foam = clamp(max(shoreFoam, white * smoothstep(0.55 - 0.35 * white, 0.9, froth) * 1.3), 0.0, 1.0) * (1.0 - smoothstep(600.0, 2500.0, d));
