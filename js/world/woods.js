@@ -19,7 +19,9 @@ let NEAR = 220, MID = 450;
 // into the sun's pictures alone: a twelfth of the triangles, and at 60 m no eye tells a leaf's shadow from a card's)
 let SHADE = 60;
 let FAR = 1800;                // (the machine's settings may draw them less far: hardware.js, buildWoods' far)
-const CAP = { near: 3000, far: 7000, dist: 26000 };
+// (city: the cities' own trees of one kind past FAR, where a film draws them - cityFar, below: the most of any kind in
+// both cities is 24,372 oaks)
+const CAP = { near: 3000, far: 7000, dist: 26000, city: 32768 };
 // THE LADDER. A tree is drawn from one of five copies by how far off it stands, in bands outward from the walker, each
 // [to (m), the copy drawn, the copy that throws its shadow (none: no shadow)]:
 //   'full'     the close model: every leaf, every twig (48,000 to 125,000 triangles a tree)
@@ -170,7 +172,7 @@ const sstep = (a, b, t) => { const u = Math.min(1, Math.max(0, (t - a) / (b - a)
 
 /** world: loadWorld()'s; models: { 'birch-0': model, ... } (countryside.js). Returns a group with
  *  userData.update(cameraPos, camera) and userData.solidNear(x, z) (the trunks the walker goes round). */
-export function buildWoods(world, models, U, { far, near, mid, ladder } = {}) {
+export function buildWoods(world, models, U, { far, near, mid, ladder, cityFar } = {}) {
   if (far) FAR = far;
   if (near) NEAR = near;
   if (mid) MID = Math.max(mid, NEAR + 20);
@@ -178,13 +180,20 @@ export function buildWoods(world, models, U, { far, near, mid, ladder } = {}) {
   // (the machine's own ladder, its cards beyond out to FAR; or the desktop's, from NEAR and MID)
   const BANDS = [...(ladder ?? [[SHADE, 'full', 'full'], [NEAR, 'full', 'light'], [MID, 'light']]), [FAR, 'card']]
     .map(([to, draw, cast]) => ({ to: Math.min(to, FAR), draw, cast: cast ?? null })).filter((b, i, a) => b.to > (i ? a[i - 1].to : 0));
-  const NB = BANDS.length;
+  // THE CITIES' TREES PAST FAR (8 Dec 2026). Past FAR a wood is the land's own raised crowns (terrain.js canopyH); a
+  // city's yards, gardens and parks had nothing in their trees' place: bare ground under a film's camera kilometres
+  // off, where a film draws with no draw distance. cityFar, a film's alone (hardware.js cityTreesFar): the cities' own
+  // trees drawn on as cards out to it, in a band of their own (CB), the last. No look of the walk sets it, and without
+  // it there is no such band.
+  const CITY_FAR = cityFar > FAR ? cityFar : 0;
+  if (CITY_FAR) BANDS.push({ to: CITY_FAR, draw: 'card', cast: null, city: true });
+  const NB = BANDS.length, CB = CITY_FAR ? NB - 1 : -1;
   BANDS.forEach((b, i) => {
     b.from = i ? BANDS[i - 1].to : 0; b.self = b.cast === b.draw;
     // (as many as could ever stand in it: the thickest wood is a tree to 85 in 100 of its 6.5 m squares, all the way
     // round; and the few hundred a city's park can add)
     const type = b.draw === 'card' ? CAP.dist : b.draw === 'full' || b.draw === 'mid' ? CAP.near : CAP.far;
-    b.cap = Math.min(type, Math.ceil(1.15 * Math.PI * (b.to * b.to - b.from * b.from) / (CELL * CELL)) + 300);
+    b.cap = b.city ? CAP.city : Math.min(type, Math.ceil(1.15 * Math.PI * (b.to * b.to - b.from * b.from) / (CELL * CELL)) + 300);
   });
   const group = new THREE.Group();
   group.name = 'woods';
@@ -256,6 +265,7 @@ export function buildWoods(world, models, U, { far, near, mid, ladder } = {}) {
   // near, light copy further, card far off, only those toward the view. They had each been drawn in full out to 700 m,
   // all round and into both of the sun's pictures: 40 to 120 million triangles a frame in a city (10 Nov 2026).
   const extra = new Map();                             // 'ti,tj' -> [tree]
+  const extraTiles = [];                               // { x, z: the tile's middle, l: its trees }: the band past FAR's
   group.userData.addTrees = (items) => {
     const M4 = new THREE.Matrix4(), P3 = new THREE.Vector3(), Q4 = new THREE.Quaternion(), S3 = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
     let n = 0, near = false;
@@ -268,9 +278,13 @@ export function buildWoods(world, models, U, { far, near, mid, ladder } = {}) {
       tree.m = new Float32Array(16);
       M4.compose(P3.set(tree.x, tree.y, tree.z), Q4.setFromAxisAngle(UP, tree.yaw), S3.set(scale, scale, scale)).toArray(tree.m);
       const key = Math.floor(tree.x / TILE) + ',' + Math.floor(tree.z / TILE);
-      let l = extra.get(key); if (!l) extra.set(key, (l = []));
+      let l = extra.get(key);
+      if (!l) {
+        extra.set(key, (l = []));
+        extraTiles.push({ x: (Math.floor(tree.x / TILE) + 0.5) * TILE, z: (Math.floor(tree.z / TILE) + 0.5) * TILE, l });
+      }
       l.push(tree); n++;
-      if (last && Math.hypot(tree.x - last.x, tree.z - last.z) < FAR + TILE) near = true;
+      if (last && Math.hypot(tree.x - last.x, tree.z - last.z) < Math.max(FAR, CITY_FAR) + TILE) near = true;
     }
     // (the lists made again at the next update - only if any of them stands within the trees' reach of the walker:
     // a city's trees come in a few thousand at a time, kilometres off, and each refill is the whole wood round him)
@@ -442,6 +456,24 @@ export function buildWoods(world, models, U, { far, near, mid, ladder } = {}) {
         // (out of the view but close: drawn all the same where its own copy throws its shadow; else its shadow copy only)
         if (off && !BANDS[b].self) { if (BANDS[b].cast) behind[t.kind][b].push(t); } else lists[t.kind][b].push(t);
       }
+    }
+    // (the cities' own trees past FAR, out to CITY_FAR, toward the view; those within FAR were the tiles' above)
+    if (CITY_FAR) {
+      for (const T of extraTiles) {
+        const tcx = T.x - pos.x, tcz = T.z - pos.z, td = Math.hypot(tcx, tcz);
+        if (td + TILE < FAR || td - TILE > CITY_FAR) continue;
+        if (cam && td > TILE && Math.abs(wrapA(Math.atan2(tcx, -tcz) - yaw)) > wide + Math.asin(Math.min(1, TILE * 0.75 / td))) continue;
+        for (const t of T.l) {
+          const ex = t.x - pos.x, ez = t.z - pos.z, d = Math.hypot(ex, ez);
+          if (d <= FAR || d > CITY_FAR) continue;
+          if (cam && Math.abs(wrapA(Math.atan2(ex, -ez) - yaw)) > wide + Math.atan(t.h / d)) continue;
+          lists[t.kind][CB].push(t);
+        }
+      }
+      // (for a check: how many it draws, and any its band could not hold)
+      let n = 0, over = 0;
+      for (const k of allKinds) { const m = lists[k][CB].length; n += Math.min(m, BANDS[CB].cap); over += Math.max(0, m - BANDS[CB].cap); }
+      group.userData.cityFar = { far: CITY_FAR, drawn: n, over };
     }
     for (const k of allKinds) for (let b = 0; b < NB; b++) {
       const s = sets[k][b];

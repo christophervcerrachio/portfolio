@@ -483,7 +483,9 @@ export class CountrysideScene {
     this.waterScene = new THREE.Scene();
     this.waterScene.add(this.landRings.nearWater);
     // the woods everywhere the world has them, near the camera (world/woods.js)
-    this.woods = buildWoods(world, models, this.U, { far: G.woodsFar, ladder: G.woods });
+    // (and the cities' own trees past woodsFar, as cards out to cityTreesFar: a film's alone - woods.js, THE CITIES'
+    // TREES PAST FAR)
+    this.woods = buildWoods(world, models, this.U, { far: G.woodsFar, ladder: G.woods, cityFar: G.cityTreesFar });
     this.land.add(this.woods);
     this.shadow.add(this.woods); this.shadowFar.add(this.woods);
     // the pebbles, stones and rocks scattered on the ways (world/waystones.js)

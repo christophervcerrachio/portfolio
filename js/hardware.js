@@ -53,7 +53,9 @@ export const TIERS = {
   // light), thin (how many grow, of the full look's), or null: none (at 240 lines a flower is a dark stem a pixel
   // wide); landN: the land's rings' cells a side (96: 295,000 triangles of
   // ground; 48: a quarter of it); marks: 'light' - the landmarks' light copies only (landmarks/light.json), the full
-  // models never read; placesFar: the country places (a village, a chapel) and the cities' own bridges drawn within.
+  // models never read; placesFar: the country places (a village, a chapel) and the cities' own bridges drawn within;
+  // cityTreesFar: the cities' own trees drawn on as cards past woodsFar out to here (a film's alone, dev\film\film.js:
+  // no look sets it, and without it the walk draws them to woodsFar, as before).
   // Measured 11 Nov 2026 on the walk as published (v0.0.31): the meadow alone was 1.5 to 4.8 million triangles a frame
   // on every level below the full ones - its grass at a third of the full density out to 950 m, 21 kinds of flower by
   // the thousand - even in the 240-line pictures, even over a city.

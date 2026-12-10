@@ -227,9 +227,11 @@ export async function loadWorld(base, { renderer, island } = {}) {
     height: floatTex(core.h, C.px, renderer), far: floatTex(far.h, F.px, renderer), spawn: floatTex(spawnH, SP.n, renderer),
     fine9: byteTex(fine[0]), fine23: byteTex(fine[1]),
     water: new THREE.DataTexture(core.w, C.px, C.px, THREE.RedFormat, THREE.UnsignedByteType),
+    // (the far land's water, far.png's blue: the sea past the core, out to the horizon, v0.0.197)
+    farWater: new THREE.DataTexture(far.w, F.px, F.px, THREE.RedFormat, THREE.UnsignedByteType),
     coverA: new THREE.Texture(ca), coverB: new THREE.Texture(cb), flow: new THREE.Texture(fl),
   };
-  for (const k of ['water', 'coverA', 'coverB', 'flow']) {
+  for (const k of ['water', 'farWater', 'coverA', 'coverB', 'flow']) {
     const t = tex[k];
     t.magFilter = t.minFilter = THREE.LinearFilter; t.generateMipmaps = false; t.flipY = false;
     t.premultiplyAlpha = false; t.colorSpace = THREE.NoColorSpace; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.needsUpdate = true;
@@ -241,7 +243,7 @@ export async function loadWorld(base, { renderer, island } = {}) {
   }
   const uniforms = {
     uH: { value: tex.height }, uCore: { value: new THREE.Vector4(C.x0, C.z0, C.span, C.px) }, uCircle: { value: new THREE.Vector4(CI.x, CI.z, CI.r, RIM) },
-    uFar: { value: tex.far }, uFarR: { value: new THREE.Vector4(F.x0, F.z0, F.span, F.px) },
+    uFar: { value: tex.far }, uFarR: { value: new THREE.Vector4(F.x0, F.z0, F.span, F.px) }, uFarW: { value: tex.farWater },
     uSpawn: { value: tex.spawn }, uSpawnSpan: { value: SP.span },
     uFine9: { value: tex.fine9 }, uFine9R: { value: new THREE.Vector3(fine[0].i0, fine[0].j0, fine[0].n) },
     uFine23: { value: tex.fine23 }, uFine23R: { value: new THREE.Vector3(fine[1].i0, fine[1].j0, fine[1].n) },
@@ -277,7 +279,7 @@ export async function loadWorld(base, { renderer, island } = {}) {
   };
   // (townM and RIM too: with core's heights and water codes, all landAt reads - a window of them is what the gardens'
   // layers are laid on in a worker, cityprops.js)
-  const world = { json, heightAt, landAt, waterAt, flowAt, groundAt, forestAt, roadAt, meadowAt, townAt, tex, uniforms, core, coverAt, circle: CI, inCircle, townM, rim: RIM };
+  const world = { json, heightAt, landAt, waterAt, flowAt, groundAt, forestAt, roadAt, meadowAt, townAt, tex, uniforms, core, farW: far.w, coverAt, circle: CI, inCircle, townM, rim: RIM };
   // the rain's puddles as the land's shader lays them (LAND_FRAG pudG, pudNoise), for the walker's footsteps (walk.js):
   // how much of a puddle lies at (x, z), 0..1, the ground's wetness being `wet` (the shader's uWet). Where they lie,
   // the shader's own numbers to the last bit (pudHash); the ground they lie on - the towns' paving, the ways' earth and
@@ -334,7 +336,7 @@ export const LAND_GLSL = /* glsl */`
 #ifndef CANOPY_AT
 #define CANOPY_AT 1650.0
 #endif
-uniform sampler2D uH; uniform vec4 uCore; uniform sampler2D uFar; uniform vec4 uFarR;
+uniform sampler2D uH; uniform vec4 uCore; uniform sampler2D uFar; uniform vec4 uFarR; uniform sampler2D uFarW;
 uniform sampler2D uSpawn; uniform float uSpawnSpan; uniform sampler2D uWater; uniform sampler2D uCovA; uniform sampler2D uCovB;
 uniform sampler2D uFine9; uniform vec3 uFine9R; uniform sampler2D uFine23; uniform vec3 uFine23R;
 uniform float uMeadowR;
@@ -366,8 +368,11 @@ float paved(vec2 p) {
 }
 float openKeep(vec2 p) { float k = 1.0; for (int i = 0; i < 12; i++) { if (uOpen[i].z > 0.0) k = min(k, smoothstep(uOpen[i].z * 1.05, uOpen[i].z * 1.5, length(p - uOpen[i].xy))); } return k; }
 vec2 coreUV(vec2 p) { return (p - uCore.xy) / uCore.z; }
+// (the far land's water code at p, far.png's blue at 128 m a texel: the sea past the core and the world's rim, out to
+// the horizon; 0 past the far picture)
+float farCode(vec2 p) { vec2 f = (p - uFarR.xy) / uFarR.z; return (f.x < 0.0 || f.y < 0.0 || f.x > 1.0 || f.y > 1.0) ? 0.0 : textureLod(uFarW, f, 0.0).r * 255.0; }
 uniform vec4 uCircle;      // the world's round edge: centre x, z, radius, rim width (m)
-float waterCodeRaw(vec2 uv) { return (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0 || length(uv * uCore.z + uCore.xy - uCircle.xy) > uCircle.z - uCircle.w * 0.5) ? 0.0 : textureLod(uWater, uv, 0.0).r * 255.0; }
+float waterCodeRaw(vec2 uv) { return (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0 || length(uv * uCore.z + uCore.xy - uCircle.xy) > uCircle.z - uCircle.w * 0.5) ? farCode(uv * uCore.z + uCore.xy) : textureLod(uWater, uv, 0.0).r * 255.0; }
 float coreEdge(vec2 uv) { vec2 e = min(uv, 1.0 - uv); vec2 p = uv * uCore.z + uCore.xy;
   return min(clamp(min(e.x, e.y) / 0.02, 0.0, 1.0), clamp((uCircle.z - length(p - uCircle.xy)) / uCircle.w, 0.0, 1.0)); }
 // the shore: 1 on the strip of sand and pebbles a few metres wide where the land meets the water and is not much above
@@ -517,7 +522,7 @@ vec4 fieldStrip(vec2 p) {
   vec2 fe = abs(fract(q / 250.0) - 0.5);
   return vec4(kind, fract(sAlong), sAlong, smoothstep(0.492, 0.498, max(fe.x, fe.y)));
 }
-float waterCode(vec2 p) { vec2 uv = coreUV(p); return (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) ? 0.0 : textureLod(uWater, uv, 0.0).r * 255.0; }
+float waterCode(vec2 p) { vec2 uv = coreUV(p); return (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) ? farCode(p) : textureLod(uWater, uv, 0.0).r * 255.0; }
 `;
 
 const CLIP_VERT = /* glsl */`
@@ -530,7 +535,15 @@ ${WIND_GLSL}
 // ponds that came and went as the camera moved)
 float waterMax(vec2 p) {
   vec2 uv = coreUV(p);
-  if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return 0.0;
+  if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) {
+    // (past the core: the far picture's four texels round p, 128 m apart - the sea to the horizon)
+    vec2 fu = (p - uFarR.xy) / uFarR.z;
+    if (fu.x < 0.0 || fu.y < 0.0 || fu.x > 1.0 || fu.y > 1.0) return 0.0;
+    ivec2 fz = textureSize(uFarW, 0); vec2 ff = fu * vec2(fz) - 0.5; ivec2 fi = ivec2(floor(ff));
+    float fm = 0.0;
+    for (int a = 0; a < 2; a++) for (int b = 0; b < 2; b++) fm = max(fm, texelFetch(uFarW, clamp(fi + ivec2(a, b), ivec2(0), fz - 1), 0).r * 255.0);
+    return fm;
+  }
   ivec2 sz = textureSize(uWater, 0); vec2 f = uv * vec2(sz) - 0.5; ivec2 i = ivec2(floor(f));
   float m = 0.0;
   for (int a = 0; a < 2; a++) for (int b = 0; b < 2; b++) m = max(m, texelFetch(uWater, clamp(i + ivec2(a, b), ivec2(0), sz - 1), 0).r * 255.0);
@@ -1330,11 +1343,20 @@ void main() {
   vec4 fl = textureLod(uFlow, uv, 0.0);
   vec2 vel = (fl.xy - 0.5) * 6.0; float speed = length(vel); float white = fl.z;
   float fade = 1.0 - smoothstep(30.0, 1200.0, d);
+  // (how much water one pixel covers, m: each band of waves drawn only while it spans two pixels and more. 9 Dec 2026:
+  // from the air the far sea's ripples, each smaller than a pixel, had mirrored the clouds as a scatter of single bright
+  // pixels under the horizon - static that crawled from frame to frame)
+  float fw = max(length(dFdx(p)), length(dFdy(p)));
+  float k37 = 1.0 - smoothstep(0.5, 1.4, fw), k13 = 1.0 - smoothstep(0.14, 0.4, fw);
+  float kf1 = 1.0 - smoothstep(0.25, 0.7, fw), kf2 = 1.0 - smoothstep(0.07, 0.2, fw);
   // the wind's ripples, calmer in the lee (cat's paws), and the flow's waves, rougher where it runs fast
   vec2 wd = uWindDir;
-  vec2 w = 0.6 * waveGrad(p * 0.37 - wd * uTime * 0.45) * 0.37 + 0.4 * waveGrad(p * 1.3 - wd * uTime * 0.8 + 13.1) * 1.3 * 0.45;
+  vec2 w = 0.6 * waveGrad(p * 0.37 - wd * uTime * 0.45) * 0.37 * k37 + 0.4 * waveGrad(p * 1.3 - wd * uTime * 0.8 + 13.1) * 1.3 * 0.45 * k13;
   w *= 0.35 + 0.65 * smoothstep(0.25, 0.65, vnoise(p / 60.0 - wd * uTime * 0.05));
-  w += flowWaves(p, vel, 0.6) * (0.15 + 0.5 * smoothstep(0.3, 2.0, speed)) + flowWaves(p, vel, 2.1) * 0.25 * smoothstep(0.8, 2.5, speed);
+  w += flowWaves(p, vel, 0.6) * (0.15 + 0.5 * smoothstep(0.3, 2.0, speed)) * kf1 + flowWaves(p, vel, 2.1) * 0.25 * smoothstep(0.8, 2.5, speed) * kf2;
+  // (and where the ripples are too fine to draw, the long low swell under them, 22 m from crest to crest, which a pixel
+  // still spans many times over out to the horizon)
+  w += waveGrad(p * 0.045 - wd * uTime * 0.06) * 0.045 * 1.6 * (1.0 - k37) * (1.0 - smoothstep(4.0, 12.0, fw));
   // (in the rain: rings spreading on it where the drops fall)
   w += rainRings(p, uTime, 0.55) * 0.55 * uRain * (1.0 - smoothstep(25.0, 80.0, d));
   // (far off the ripples still break the mirror a little: a river kilometres away is not a sheet of glass)
@@ -1364,6 +1386,9 @@ void main() {
   // (the sky itself, where the mirrored ray goes - v0.0.195)
   vec3 sky = skyAt(rfl);
   sky = mix(sky, uHaze * vec3(0.42, 0.47, 0.40), (1.0 - smoothstep(0.0, 0.045, ry)) * 0.75 * (1.0 - farW));
+  // (the ripples too fine to draw still roughen what it mirrors: far off, its image of the sky a little softer and dimmer,
+  // toward the haze's colour, as their scatter would have left it averaged over the pixel)
+  sky = mix(sky, uHaze * vec3(0.46, 0.5, 0.46), 0.22 * (1.0 - k37) * smoothstep(800.0, 4000.0, d));
   // (near: the world over the water mirrored where the march meets it, on the waves calmed by half - their full slope
   // broke the walls' and the bridges' images into scattered flecks)
   if (uSceneOn > 0.5 && d < 1500.0) {
@@ -1374,7 +1399,7 @@ void main() {
   vec3 hlf = normalize(uSunDir + v);
   float nh = max(dot(n, hlf), 0.0);
   // (the sun's path across the water: a sharp glitter on the ripples' faces and a broad sheen under it)
-  vec3 spec = uSunColor * (pow(nh, 220.0) * 3.0 + pow(nh, 28.0) * 0.18) * vSun * treeShade(vW) * (0.35 + 0.65 * fade);
+  vec3 spec = uSunColor * (pow(nh, 220.0) * 3.0 * (0.15 + 0.85 * k37) + pow(nh, 28.0) * 0.18) * vSun * treeShade(vW) * (0.35 + 0.65 * fade);
   // foam: a frothy line where the water laps the shore, and the white water of the rapids streaked along the flow
   vec2 along = speed > 0.05 ? vel / speed : wd;
   vec2 fq = vec2(dot(p, along) * 0.35 - uTime * speed * 0.35, dot(p, vec2(-along.y, along.x)) * 1.6);
@@ -1382,7 +1407,6 @@ void main() {
   // (the lapping's pattern and the line it lies in, as fine as the pixel can show them: each of its two noises given its
   // mean where its waves come under two pixels, the pattern then its mean share of foam, and the line widened by its
   // own change across the pixel and dimmed as much - the line from above had been a row of single white pixels)
-  float fw = max(length(dFdx(p)), length(dFdy(p)));
   float a2 = 1.0 - smoothstep(0.12, 0.35, fw), a6 = 1.0 - smoothstep(0.04, 0.12, fw);
   float lap = mix(0.5, vnoise(p * 2.3 + vec2(uTime * 0.25, 0.0)), a2) * 0.6 + mix(0.5, vnoise(p * 6.1 - uTime * 0.3), a6) * 0.4;
   float fd = fwidth(depth);
@@ -1463,7 +1487,8 @@ async function loadGround(base) {
 export function buildLand(world, U, opts = {}) {
   // (a machine's coarser rings - hardware.js landN: fewer cells a side and one more ring, so they reach as far)
   const n = opts.n ?? CLIP.n, s0 = CLIP.s0, more = Math.round(Math.log2(CLIP.n / n));
-  const levels = CLIP.levels + more, nearLevels = CLIP.nearLevels + more, waterTo = 9 + more;
+  // (water on every ring: the sea past the core reaches the horizon, v0.0.197 - it had stopped at the tenth, 25 km)
+  const levels = CLIP.levels + more, nearLevels = CLIP.nearLevels + more, waterTo = levels - 1;
   const CANOPY_DEF = opts.canopyAt ? `#define CANOPY_AT ${opts.canopyAt.toFixed(1)}\n` : '';
   preloadGround(opts.base ?? '');                           // (the ground tiles, once fetched: up close only)
   const geo = ringGeometry(n);
@@ -1516,13 +1541,22 @@ export function buildLand(world, U, opts = {}) {
     for (let j = 0; j < wn; j++) for (let i = 0; i < wn; i++)
       wsum[(j + 1) * (wn + 1) + i + 1] = any[j * wn + i] + wsum[j * (wn + 1) + i + 1] + wsum[(j + 1) * (wn + 1) + i] - wsum[j * (wn + 1) + i];
   }
-  const wetIn = (cx, cz, half) => {
-    const m = C.span / C.px * WQ;
-    const i0 = Math.max(0, Math.floor((cx - half - C.x0) / m) - 1), i1 = Math.min(wn, Math.floor((cx + half - C.x0) / m) + 2);
-    const j0 = Math.max(0, Math.floor((cz - half - C.z0) / m) - 1), j1 = Math.min(wn, Math.floor((cz + half - C.z0) / m) + 2);
+  // (and the far picture's water the same way, in cells of 4 of its texels (512 m): the sea past the core)
+  const F = world.json.far, FQ = 4, fn = Math.ceil(F.px / FQ), fsum = new Uint32Array((fn + 1) * (fn + 1));
+  if (world.farW) {
+    const w = world.farW, any = new Uint8Array(fn * fn);
+    for (let j = 0; j < F.px; j++) { const row = j * F.px, cj = (j / FQ) | 0; for (let i = 0; i < F.px; i++) if (w[row + i]) any[cj * fn + ((i / FQ) | 0)] = 1; }
+    for (let j = 0; j < fn; j++) for (let i = 0; i < fn; i++)
+      fsum[(j + 1) * (fn + 1) + i + 1] = any[j * fn + i] + fsum[j * (fn + 1) + i + 1] + fsum[(j + 1) * (fn + 1) + i] - fsum[j * (fn + 1) + i];
+  }
+  const anyIn = (sum, k, x0, z0, m, cx, cz, half) => {
+    const i0 = Math.max(0, Math.floor((cx - half - x0) / m) - 1), i1 = Math.min(k, Math.floor((cx + half - x0) / m) + 2);
+    const j0 = Math.max(0, Math.floor((cz - half - z0) / m) - 1), j1 = Math.min(k, Math.floor((cz + half - z0) / m) + 2);
     if (i1 <= i0 || j1 <= j0) return false;
-    return wsum[j1 * (wn + 1) + i1] - wsum[j0 * (wn + 1) + i1] - wsum[j1 * (wn + 1) + i0] + wsum[j0 * (wn + 1) + i0] > 0;
+    return sum[j1 * (k + 1) + i1] - sum[j0 * (k + 1) + i1] - sum[j1 * (k + 1) + i0] + sum[j0 * (k + 1) + i0] > 0;
   };
+  const wetIn = (cx, cz, half) => anyIn(wsum, wn, C.x0, C.z0, C.span / C.px * WQ, cx, cz, half)
+    || anyIn(fsum, fn, F.x0, F.z0, F.span / F.px * FQ, cx, cz, half);
   const update = (cam) => {
     let inner = null;
     for (const r of rings) {
